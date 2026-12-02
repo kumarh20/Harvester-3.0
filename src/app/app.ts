@@ -1,6 +1,7 @@
 import { Component, signal, computed, ViewEncapsulation, OnInit, NgZone } from '@angular/core';
 import { Router, RouterOutlet, NavigationEnd } from '@angular/router';
 import { CommonModule } from '@angular/common';
+import { MatIconModule } from '@angular/material/icon';
 import { filter } from 'rxjs/operators';
 import { ToastComponent } from './shared/components/toast/toast.component';
 import { LoaderComponent } from './shared/components/loader/loader.component';
@@ -11,6 +12,7 @@ import { NotificationService } from './core/services/notification.service';
 import { TranslationService } from './shared/services/translation.service';
 import { LanguageService } from './shared/services/language.service';
 import { ThemeService } from './shared/services/theme.service';
+import { FleetService } from './core/services/fleet.service';
 import { Auth, authState } from '@angular/fire/auth';
 import { IdleService } from './core/services/idle-service';
 
@@ -25,6 +27,7 @@ interface NavItem {
   imports: [
     CommonModule,
     RouterOutlet,
+    MatIconModule,
     ToastComponent,
     LoaderComponent,
     HeaderComponent,
@@ -53,6 +56,7 @@ export class App implements OnInit {
     private auth: Auth,
     private router: Router,
     public recordsService: RecordsService,
+    public fleetService: FleetService,
     private notificationService: NotificationService,
     public translationService: TranslationService,
     private languageService: LanguageService,
@@ -82,8 +86,11 @@ export class App implements OnInit {
         if (user) {
           // ✅ Firebase ke paas valid session hai
           this.idleService.startWatching();
-          // Evaluate settlement dates and cutting reminders due today and trigger system notifications
-          this.recordsService.loadRecords().then(() => {
+          // First hydrate fleet context & start real-time sync for collaborator/owner
+          this.fleetService.loadFleetContext().then(() => {
+            // Evaluate settlement dates and cutting reminders due today and trigger system notifications
+            return this.recordsService.loadRecords();
+          }).then(() => {
             this.notificationService.checkAllDailyReminders();
           }).catch(() => {});
           this.router.navigate(['/dashboard']);
@@ -93,6 +100,13 @@ export class App implements OnInit {
         }
       });
     });
+  }
+
+  /** Handle collaborator acknowledging fleet addition pop-up */
+  async onAcknowledgeCollaboratorJoin(): Promise<void> {
+    await this.fleetService.acknowledgeCollaboratorJoin();
+    // Refresh records to load full owner cutting entries immediately
+    await this.recordsService.loadRecords();
   }
 
   onNavChange(route: string): void {

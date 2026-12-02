@@ -25,23 +25,17 @@ export class RecordsService {
   async loadRecords(): Promise<void> {
     this.isLoading.set(true);
     try {
+      // Purge any legacy unencrypted records from localStorage to protect user privacy
+      if (typeof localStorage !== 'undefined') {
+        try {
+          localStorage.removeItem('harvester_records_cache');
+          localStorage.removeItem('harvester_records');
+        } catch {}
+      }
       const records = await this.firestoreService.getUserRecords();
       this.recordsSignal.set(records);
-      try {
-        localStorage.setItem('harvester_records_cache', JSON.stringify(records));
-      } catch {
-        // Ignore cache storage error
-      }
     } catch (e) {
-      console.warn('Could not load records from Firestore, checking local cache:', e);
-      try {
-        const cached = localStorage.getItem('harvester_records_cache');
-        if (cached) {
-          this.recordsSignal.set(JSON.parse(cached));
-        }
-      } catch {
-        // Ignore JSON parse error
-      }
+      console.warn('Could not load records from Firestore:', e);
     } finally {
       this.isLoading.set(false);
     }

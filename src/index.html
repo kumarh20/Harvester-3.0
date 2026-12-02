@@ -26,7 +26,40 @@
 <body>
     <app-root></app-root>
     <script>
-      if ('serviceWorker' in navigator) {
+      // Automatically recover when dynamic import chunk hashes change after app updates
+      window.addEventListener('vite:preloadError', (event) => {
+        event.preventDefault();
+        window.location.reload();
+      });
+
+      window.addEventListener('error', (event) => {
+        const msg = (event && (event.message || (event.error && event.error.message))) || '';
+        if (/Failed to fetch dynamically imported module|Importing a module script failed/i.test(msg)) {
+          const key = 'chunk_reload_ts';
+          const lastReload = sessionStorage.getItem(key);
+          const now = Date.now();
+          if (!lastReload || now - parseInt(lastReload, 10) > 8000) {
+            sessionStorage.setItem(key, String(now));
+            window.location.reload();
+          }
+        }
+      });
+
+      window.addEventListener('unhandledrejection', (event) => {
+        const reason = (event && event.reason && (event.reason.message || event.reason.toString())) || '';
+        if (/Failed to fetch dynamically imported module|Importing a module script failed/i.test(reason)) {
+          const key = 'chunk_reload_ts';
+          const lastReload = sessionStorage.getItem(key);
+          const now = Date.now();
+          if (!lastReload || now - parseInt(lastReload, 10) > 8000) {
+            sessionStorage.setItem(key, String(now));
+            window.location.reload();
+          }
+        }
+      });
+
+      const isNativeCapacitor = !!(window.Capacitor && window.Capacitor.isNativePlatform && window.Capacitor.isNativePlatform());
+      if ('serviceWorker' in navigator && !isNativeCapacitor) {
         window.addEventListener('load', () => {
           navigator.serviceWorker.register('./sw.js').catch(() => {});
         });

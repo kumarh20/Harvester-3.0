@@ -2,6 +2,32 @@ import { Routes } from '@angular/router';
 import { authGuard } from './core/guards/auth.guard';
 import { guestGuard } from './core/guards/guest.guard';
 
+/**
+ * Resilient lazy-loading wrapper.
+ * If a module chunk fails to load (due to deployment/build chunk hash mismatch or temporary network drop),
+ * it retries once, and if still failing, safely triggers a page reload to fetch the latest application bundle.
+ */
+function safeLazy<T>(loader: () => Promise<T>): () => Promise<T> {
+  return () =>
+    loader().catch(async (error) => {
+      const msg = error?.message || String(error || '');
+      if (/Failed to fetch dynamically imported module|Importing a module script failed|Loading chunk/i.test(msg)) {
+        await new Promise((resolve) => setTimeout(resolve, 350));
+        return loader().catch(() => {
+          const key = 'chunk_reload_ts';
+          const last = sessionStorage.getItem(key);
+          const now = Date.now();
+          if (!last || now - parseInt(last, 10) > 8000) {
+            sessionStorage.setItem(key, String(now));
+            window.location.reload();
+          }
+          throw error;
+        });
+      }
+      throw error;
+    });
+}
+
 export const routes: Routes = [
 
   // -----------------------------
@@ -9,16 +35,16 @@ export const routes: Routes = [
   // -----------------------------
   {
     path: 'auth',
-    loadComponent: () =>
+    loadComponent: safeLazy(() =>
       import('./features/auth/auth-page.component')
-        .then(m => m.AuthPageComponent),
+        .then(m => m.AuthPageComponent)),
     canActivate: [guestGuard]
   },
   {
     path: 'whatsapp-login',
-    loadComponent: () =>
+    loadComponent: safeLazy(() =>
       import('./features/auth/whatsapp-login.component')
-        .then(m => m.WhatsappLoginComponent),
+        .then(m => m.WhatsappLoginComponent)),
     canActivate: [guestGuard]
   },
 
@@ -27,58 +53,58 @@ export const routes: Routes = [
   // -----------------------------
   {
     path: 'dashboard',
-    loadComponent: () =>
+    loadComponent: safeLazy(() =>
       import('./features/dashboard/dashboard.component')
-        .then(m => m.DashboardComponent),
+        .then(m => m.DashboardComponent)),
     canActivate: [authGuard]
   },
   {
     path: 'records',
-    loadComponent: () =>
+    loadComponent: safeLazy(() =>
       import('./features/records/records.component')
-        .then(m => m.RecordsComponent),
+        .then(m => m.RecordsComponent)),
     canActivate: [authGuard]
   },
   {
     path: 'reminders',
-    loadComponent: () =>
+    loadComponent: safeLazy(() =>
       import('./features/reminders/reminders.component')
-        .then(m => m.RemindersComponent),
+        .then(m => m.RemindersComponent)),
     canActivate: [authGuard]
   },
   {
     path: 'add-new',
-    loadComponent: () =>
+    loadComponent: safeLazy(() =>
       import('./features/add-new/add-new.component')
-        .then(m => m.AddNewComponent),
+        .then(m => m.AddNewComponent)),
     canActivate: [authGuard]
   },
   {
     path: 'add-new/:id',
-    loadComponent: () =>
+    loadComponent: safeLazy(() =>
       import('./features/add-new/add-new.component')
-        .then(m => m.AddNewComponent),
+        .then(m => m.AddNewComponent)),
     canActivate: [authGuard]
   },
   {
     path: 'settings',
-    loadComponent: () =>
+    loadComponent: safeLazy(() =>
       import('./features/settings/settings.component')
-        .then(m => m.SettingsComponent),
+        .then(m => m.SettingsComponent)),
     canActivate: [authGuard]
   },
   {
     path: 'notifications',
-    loadComponent: () =>
+    loadComponent: safeLazy(() =>
       import('./features/notifications/notifications.component')
-        .then(m => m.NotificationsComponent),
+        .then(m => m.NotificationsComponent)),
     canActivate: [authGuard]
   },
   {
     path: 'profile',
-    loadComponent: () =>
+    loadComponent: safeLazy(() =>
       import('./features/profile/profile.component')
-        .then(m => m.ProfileComponent),
+        .then(m => m.ProfileComponent)),
     canActivate: [authGuard]
   },
   {
@@ -88,16 +114,16 @@ export const routes: Routes = [
   },
   {
     path: 'measure',
-    loadComponent: () =>
+    loadComponent: safeLazy(() =>
       import('./features/land-measurement/land-measurement.component')
-        .then(m => m.LandMeasurementComponent),
+        .then(m => m.LandMeasurementComponent)),
     canActivate: [authGuard]
   },
   {
     path: 'reports',
-    loadComponent: () =>
+    loadComponent: safeLazy(() =>
       import('./features/reports/reports.component')
-        .then(m => m.ReportsComponent),
+        .then(m => m.ReportsComponent)),
     canActivate: [authGuard]
   },
   {
@@ -107,9 +133,9 @@ export const routes: Routes = [
   },
   {
     path: 'season-reports',
-    loadComponent: () =>
+    loadComponent: safeLazy(() =>
       import('./features/season-reports/season-reports.component')
-        .then(m => m.SeasonReportsComponent),
+        .then(m => m.SeasonReportsComponent)),
     canActivate: [authGuard]
   },
 
@@ -126,3 +152,4 @@ export const routes: Routes = [
     redirectTo: 'dashboard'
   }
 ];
+

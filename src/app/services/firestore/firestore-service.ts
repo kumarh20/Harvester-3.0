@@ -51,9 +51,9 @@ export class FirestoreService {
       const cachedFleet = localStorage.getItem(`harvester_fleet_${uid}`);
       if (cachedFleet) {
         const fleet = JSON.parse(cachedFleet);
-        return fleet?.id || (cachedRole === 'owner' ? uid : null);
+        return fleet?.id || fleet?.ownerUid || (cachedRole === 'owner' ? uid : null);
       }
-      return uid;
+      return cachedRole === 'collaborator' ? null : uid;
     } catch {
       return uid;
     }
@@ -78,6 +78,7 @@ export class FirestoreService {
     const ref = collection(this.firestore, 'records');
     const recordsMap = new Map<string, any>();
     const fleetId = this.getActiveFleetId();
+    const role = (localStorage.getItem(`harvester_role_${uid}`) as any) || 'owner';
 
     // 1. Query by fleetId if user is in a fleet (fetches all team records)
     if (fleetId) {
@@ -86,8 +87,6 @@ export class FirestoreService {
         const snapFleet = await getDocs(qFleet);
         snapFleet.docs.forEach(d => recordsMap.set(d.id, { id: d.id, ...d.data() }));
       } catch (e: any) {
-        // Handled fallback: if security rules do not allow multi-tenant fleetId queries yet,
-        // personal records remain completely accessible via the primary UID query below.
         console.debug('Query by fleetId fallback:', e?.message || e);
       }
     }
@@ -99,6 +98,17 @@ export class FirestoreService {
       snap1.docs.forEach(d => recordsMap.set(d.id, { id: d.id, ...d.data() }));
     } catch (e) {
       console.warn('Query by uid error:', e);
+    }
+
+    // 3. For collaborator: also fetch records where uid == fleetId (owner's uid, catching owner records saved before/without fleetId)
+    if (role === 'collaborator' && fleetId && fleetId !== uid) {
+      try {
+        const qOwner = query(ref, where('uid', '==', fleetId));
+        const snapOwner = await getDocs(qOwner);
+        snapOwner.docs.forEach(d => recordsMap.set(d.id, { id: d.id, ...d.data() }));
+      } catch (e: any) {
+        console.debug('Query by owner uid fallback:', e?.message || e);
+      }
     }
 
     const allRecords = Array.from(recordsMap.values());
@@ -151,9 +161,9 @@ export class FirestoreService {
     if (!uid) throw new Error('User not logged in');
 
     const cleanPhone = this.getCleanPhone();
-    const fleetId = this.getActiveFleetId();
-    const userName = this.getUserAuditName();
     const role = (localStorage.getItem(`harvester_role_${uid}`) as any) || 'owner';
+    const fleetId = this.getActiveFleetId() || (role === 'owner' ? uid : null);
+    const userName = this.getUserAuditName();
 
     const ref = collection(this.firestore, 'records');
     return addDoc(ref, {
@@ -210,6 +220,7 @@ export class FirestoreService {
     try {
       const ref = collection(this.firestore, 'reminders');
       const fleetId = this.getActiveFleetId();
+      const role = (localStorage.getItem(`harvester_role_${uid}`) as any) || 'owner';
       if (fleetId) {
         try {
           const qFleet = query(ref, where('fleetId', '==', fleetId));
@@ -220,6 +231,14 @@ export class FirestoreService {
       const q = query(ref, where('uid', '==', uid));
       const snap = await getDocs(q);
       snap.docs.forEach(d => remindersMap.set(d.id, { id: d.id, ...d.data() }));
+
+      if (role === 'collaborator' && fleetId && fleetId !== uid) {
+        try {
+          const qOwner = query(ref, where('uid', '==', fleetId));
+          const snapOwner = await getDocs(qOwner);
+          snapOwner.docs.forEach(d => remindersMap.set(d.id, { id: d.id, ...d.data() }));
+        } catch {}
+      }
     } catch {
       // Handled gracefully via user document fallback
     }
@@ -336,17 +355,8 @@ export class FirestoreService {
       list.unshift(reminderPayload);
 
       await setDoc(userRef, { reminders: list }, { merge: true });
-    } catch {
-      if (!savedToCollection) {
-        // Fallback: Still save to local storage cache so user never loses data
-        try {
-          const cachedStr = localStorage.getItem('harvester_reminders_cache');
-          let cached: any[] = cachedStr ? JSON.parse(cachedStr) : [];
-          cached = cached.filter((r: any) => r.id !== reminderId);
-          cached.unshift(reminderPayload);
-          localStorage.setItem('harvester_reminders_cache', JSON.stringify(cached));
-        } catch {}
-      }
+    } catch (e) {
+      console.warn('Could not sync reminder to user document:', e);
     }
 
     return { id: reminderId };
@@ -380,20 +390,8 @@ export class FirestoreService {
             await setDoc(userRef, { reminders: updated }, { merge: true });
           }
         }
-      } catch {
-        // Handled via local storage sync
-      }
+      } catch {}
     }
-
-    // 3. Keep local storage in sync
-    try {
-      const cachedStr = localStorage.getItem('harvester_reminders_cache');
-      if (cachedStr) {
-        const cached: any[] = JSON.parse(cachedStr);
-        const updated = cached.map((r: any) => r.id === id ? { ...r, ...data } : r);
-        localStorage.setItem('harvester_reminders_cache', JSON.stringify(updated));
-      }
-    } catch {}
   }
 
   // DELETE REMINDER
@@ -419,19 +417,7 @@ export class FirestoreService {
             await setDoc(userRef, { reminders: filtered }, { merge: true });
           }
         }
-      } catch {
-        // Handled via local storage sync
-      }
+      } catch {}
     }
-
-    // 3. Keep local storage in sync
-    try {
-      const cachedStr = localStorage.getItem('harvester_reminders_cache');
-      if (cachedStr) {
-        const cached: any[] = JSON.parse(cachedStr);
-        const filtered = cached.filter((r: any) => r.id !== id);
-        localStorage.setItem('harvester_reminders_cache', JSON.stringify(filtered));
-      }
-    } catch {}
   }
 }

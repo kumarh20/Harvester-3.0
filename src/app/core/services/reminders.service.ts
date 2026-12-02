@@ -42,21 +42,16 @@ export class RemindersService {
   }
 
   private initFromCache(): void {
+    // Purge any legacy unencrypted reminders cache from localStorage
     try {
-      const cached = localStorage.getItem('harvester_reminders_cache');
-      if (cached) {
-        const parsed = JSON.parse(cached);
-        if (Array.isArray(parsed) && parsed.length > 0) {
-          this.remindersSignal.set(parsed);
-        }
+      if (typeof localStorage !== 'undefined') {
+        localStorage.removeItem('harvester_reminders_cache');
       }
-    } catch {
-      // Ignore cache read error
-    }
+    } catch {}
   }
 
   /**
-   * Load reminders from Firestore with localStorage fallback
+   * Load reminders from Firestore into in-memory signal
    */
   async loadReminders(force = false): Promise<void> {
     if (this.loadPromise && !force) {
@@ -67,23 +62,8 @@ export class RemindersService {
       try {
         const list = await this.firestoreService.getUserReminders();
         this.remindersSignal.set(list);
-        try {
-          localStorage.setItem('harvester_reminders_cache', JSON.stringify(list));
-        } catch {
-          // Ignore cache write error
-        }
-      } catch {
-        try {
-          const cached = localStorage.getItem('harvester_reminders_cache');
-          if (cached) {
-            const parsed = JSON.parse(cached);
-            if (Array.isArray(parsed)) {
-              this.remindersSignal.set(parsed);
-            }
-          }
-        } catch {
-          // Ignore cache read error
-        }
+      } catch (e) {
+        console.warn('Could not load reminders from Firestore:', e);
       } finally {
         this.isLoading.set(false);
         this.loadPromise = null;
@@ -107,11 +87,8 @@ export class RemindersService {
       createdAt: new Date().toISOString()
     };
 
-    // Optimistically update signal & cache immediately
+    // Optimistically update in-memory signal immediately
     this.remindersSignal.update(list => [reminderData, ...list.filter(r => r.id !== reminderId)]);
-    try {
-      localStorage.setItem('harvester_reminders_cache', JSON.stringify(this.remindersSignal()));
-    } catch {}
 
     const res = await this.firestoreService.addReminder(reminderData);
     await this.loadReminders();
@@ -126,11 +103,8 @@ export class RemindersService {
       data.estimatedTotal = Math.round(acres * rate);
     }
 
-    // Optimistically update signal & cache immediately
+    // Optimistically update in-memory signal immediately
     this.remindersSignal.update(list => list.map(r => r.id === id ? { ...r, ...data } : r));
-    try {
-      localStorage.setItem('harvester_reminders_cache', JSON.stringify(this.remindersSignal()));
-    } catch {}
 
     await this.firestoreService.updateReminder(id, data);
     await this.loadReminders();
@@ -138,10 +112,6 @@ export class RemindersService {
 
   async deleteReminder(id: string): Promise<void> {
     this.remindersSignal.update(list => list.filter(r => r.id !== id));
-    try {
-      localStorage.setItem('harvester_reminders_cache', JSON.stringify(this.remindersSignal()));
-    } catch {}
-
     await this.firestoreService.deleteReminder(id);
   }
 
@@ -151,9 +121,6 @@ export class RemindersService {
       status: 'completed',
       ...(movedToRecordId ? { movedToRecordId } : {})
     } : r));
-    try {
-      localStorage.setItem('harvester_reminders_cache', JSON.stringify(this.remindersSignal()));
-    } catch {}
 
     await this.firestoreService.updateReminder(id, {
       status: 'completed',

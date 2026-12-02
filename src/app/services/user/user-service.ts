@@ -71,9 +71,6 @@ export class UserService {
           photoURL: data.photoURL || localCachedPhoto || ''
         };
 
-        if (profile.photoURL) {
-          localStorage.setItem(`user_photo_${uid}`, profile.photoURL);
-        }
         if (profile.name) {
           localStorage.setItem(`user_name_${uid}`, profile.name);
         }
@@ -172,7 +169,6 @@ export class UserService {
     }
     if (extra?.photoURL !== undefined) {
       updateData.photoURL = extra.photoURL;
-      localStorage.setItem(`user_photo_${uid}`, extra.photoURL);
     }
     localStorage.setItem(`user_name_${uid}`, name);
 
@@ -194,7 +190,6 @@ export class UserService {
    */
   async updateUserPhoto(uid: string, photoBase64: string): Promise<void> {
     const ref = doc(this.firestore, `users/${uid}`);
-    localStorage.setItem(`user_photo_${uid}`, photoBase64);
 
     try {
       await setDoc(ref, {
@@ -202,7 +197,7 @@ export class UserService {
         updatedAt: serverTimestamp()
       }, { merge: true });
     } catch (err) {
-      console.warn('Could not sync photo to firestore, persisted locally:', err);
+      console.warn('Could not sync photo to firestore:', err);
     }
 
     const current = this.userProfile();

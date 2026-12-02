@@ -26,4 +26,46 @@
         (navChange)="onNavChange($event)"
     />
     }
+
+    <!-- Real-time Collaborator Welcome Modal -->
+    @if (fleetService.newCollaboratorJoinModal(); as invite) {
+    <div id="collab-join-overlay" class="collab-join-modal-overlay" role="dialog" aria-modal="true">
+        <div id="collab-join-card" class="collab-join-dialog-card">
+            <div id="collab-join-icon-ring" class="collab-dialog-icon-ring">
+                <mat-icon>groups</mat-icon>
+            </div>
+            <h2 id="collab-join-title" class="collab-dialog-title">
+                {{ translationService.getCurrentLanguage() === 'hi' ? 'हार्वेस्टर दल में स्वागत है!' : 'Welcome to the Fleet Team!' }}
+            </h2>
+            <p id="collab-join-desc" class="collab-dialog-desc">
+                {{ translationService.getCurrentLanguage() === 'hi' 
+                    ? 'आपको ' + (invite.ownerName || 'मालिक') + ' (' + (invite.businessName || 'हार्वेस्टर दल') + ') द्वारा अपने दल में सहयोगी (Collaborator) के रूप में जोड़ दिया गया है।'
+                    : 'You have been added as a collaborator by ' + (invite.ownerName || 'Owner') + ' (' + (invite.businessName || 'Harvester Fleet') + ').' }}
+            </p>
+            @if (invite.assignedHarvester) {
+                <div id="collab-join-machine-badge" class="collab-dialog-machine-badge">
+                    <mat-icon>agriculture</mat-icon>
+                    <span>
+                        {{ translationService.getCurrentLanguage() === 'hi' ? 'आपकी मशीन: ' : 'Assigned Harvester: ' }}
+                        <strong>{{ invite.assignedHarvester }}</strong>
+                    </span>
+                </div>
+            }
+            <div id="collab-join-perks" class="collab-dialog-perks">
+                <div id="collab-perk-records" class="perk-row">
+                    <mat-icon>check_circle</mat-icon>
+                    <span>{{ translationService.getCurrentLanguage() === 'hi' ? 'दल के सभी कटाई रिकॉर्ड्स देखें व नई प्रविष्टियां करें' : 'View all fleet harvesting records & add new entries' }}</span>
+                </div>
+                <div id="collab-perk-security" class="perk-row">
+                    <mat-icon>shield</mat-icon>
+                    <span>{{ translationService.getCurrentLanguage() === 'hi' ? 'मालिक की मुख्य दरें व सेटिंग्स सुरक्षित रहेंगी' : 'Owner rates and machine settings are safely locked' }}</span>
+                </div>
+            </div>
+            <button id="collab-join-confirm-btn" type="button" class="collab-dialog-action-btn" (click)="onAcknowledgeCollaboratorJoin()">
+                <mat-icon>check</mat-icon>
+                <span>{{ translationService.getCurrentLanguage() === 'hi' ? 'ठीक है (ऐप शुरू करें)' : 'OK (Get Started)' }}</span>
+            </button>
+        </div>
+    </div>
+    }
 </div>

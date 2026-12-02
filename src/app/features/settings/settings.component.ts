@@ -481,15 +481,12 @@ export class SettingsComponent implements OnInit, OnDestroy {
     try {
       const records = this.recordsService.getAllRecords();
       if (!records || records.length === 0) {
-        const local = localStorage.getItem('harvester_records');
-        if (!local || JSON.parse(local).length === 0) {
-          this.dialogService.alert(
-            this.translationService.get('messages.noDataToExport'),
-            'Export',
-            'info'
-          );
-          return;
-        }
+        this.dialogService.alert(
+          this.translationService.get('messages.noDataToExport'),
+          'Export',
+          'info'
+        );
+        return;
       }
       this.dataImportExportService.exportToCSV();
       this.toastService.success(this.translationService.get('messages.dataExported'));
@@ -510,6 +507,12 @@ export class SettingsComponent implements OnInit, OnDestroy {
    * Import records from CSV or JSON file
    */
   importData(): void {
+    if (!this.fleetService.isOwner()) {
+      const isHi = this.languageService.getCurrentLanguage() === 'hi';
+      this.toastService.error(isHi ? 'डेटा केवल फ्लीट मालिक द्वारा इम्पोर्ट किया जा सकता है।' : 'Data can only be imported by the fleet owner.');
+      return;
+    }
+
     const input = document.createElement('input');
     input.type = 'file';
     input.accept = '.csv,.json,.txt';
@@ -573,6 +576,12 @@ export class SettingsComponent implements OnInit, OnDestroy {
    * Clear all data (with confirmation)
    */
   clearAllData(): void {
+    if (!this.fleetService.isOwner()) {
+      const isHi = this.languageService.getCurrentLanguage() === 'hi';
+      this.toastService.error(isHi ? 'सभी रिकॉर्ड केवल फ्लीट मालिक द्वारा हटाए जा सकते हैं।' : 'Fleet records can only be cleared by the owner.');
+      return;
+    }
+
     const confirmMessage = this.translationService.get('messages.deleteConfirm').replace('{{farmerName}}', 'all');
     
     this.dialogService.confirm(
@@ -749,6 +758,12 @@ export class SettingsComponent implements OnInit, OnDestroy {
 
   // --- Modal Management ---
   openModal(modal: 'harvesters' | 'rates' | 'seasons' | 'land' | 'preferences' | 'data' | 'about' | 'team'): void {
+    if (this.fleetService.isCollaborator() && (modal === 'team' || modal === 'rates' || modal === 'harvesters' || modal === 'seasons')) {
+      const isHi = this.languageService.getCurrentLanguage() === 'hi';
+      this.toastService.info(isHi ? 'यह सेटिंग केवल फ्लीट मालिक के लिए उपलब्ध है।' : 'This setting is managed exclusively by the fleet owner.');
+      return;
+    }
+
     this.activeModal.set(modal);
     if (modal === 'seasons') {
       this.closeSeasonForm();

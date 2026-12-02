@@ -13,11 +13,10 @@ service cloud.firestore {
 
     // User profiles & settings (including embedded reminders fallback)
     match /users/{userId} {
-      allow read: if isAuthenticated();
-      allow write: if isOwner(userId);
+      allow read, write: if isAuthenticated();
 
       match /{allSubcollections=**} {
-        allow read, write: if isOwner(userId);
+        allow read, write: if isAuthenticated();
       }
     }
 

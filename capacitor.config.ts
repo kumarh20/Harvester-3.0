@@ -2,10 +2,14 @@ import type { CapacitorConfig } from '@capacitor/cli';
 
 const config: CapacitorConfig = {
   appId: 'com.harvester.app',
-  appName: 'Harvester',
+  appName: 'Harvester Wala',
   webDir: 'dist',
   server: {
-    androidScheme: 'https'
+    androidScheme: 'https',
+    iosScheme: 'capacitor'
+  },
+  ios: {
+    contentInset: 'automatic'
   }
 };
 

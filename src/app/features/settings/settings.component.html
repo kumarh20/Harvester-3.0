@@ -1277,17 +1277,19 @@
                                 }
                             </div>
 
-                            <!-- Clear All Records (Danger Zone) -->
-                            <div class="data-feature-card danger" (click)="clearAllData()" id="settings-modal-clear-btn">
-                                <div class="data-feature-icon red">
-                                    <mat-icon>delete_sweep</mat-icon>
+                            <!-- Clear All Records (Danger Zone - Owner Only) -->
+                            @if (fleetService.isOwner()) {
+                                <div class="data-feature-card danger" (click)="clearAllData()" id="settings-modal-clear-btn">
+                                    <div class="data-feature-icon red">
+                                        <mat-icon>delete_sweep</mat-icon>
+                                    </div>
+                                    <div class="data-feature-text">
+                                        <span class="data-feature-title text-red">{{ translationService.get('settings.clearAllData') || 'सभी रिकॉर्ड हटाएं' }}</span>
+                                        <span class="data-feature-desc">{{ translationService.get('settings.clearAllDataDesc') || 'सुरक्षित रूप से सभी कटाई रिकॉर्ड मिटाएं' }}</span>
+                                    </div>
+                                    <mat-icon class="feature-chevron text-red">chevron_right</mat-icon>
                                 </div>
-                                <div class="data-feature-text">
-                                    <span class="data-feature-title text-red">{{ translationService.get('settings.clearAllData') || 'सभी रिकॉर्ड हटाएं' }}</span>
-                                    <span class="data-feature-desc">{{ translationService.get('settings.clearAllDataDesc') || 'सुरक्षित रूप से सभी कटाई रिकॉर्ड मिटाएं' }}</span>
-                                </div>
-                                <mat-icon class="feature-chevron text-red">chevron_right</mat-icon>
-                            </div>
+                            }
                         </div>
                     </div>
                 }
