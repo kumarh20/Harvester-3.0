@@ -1,5 +1,6 @@
 import { Injectable, signal, computed } from '@angular/core';
-import { Firestore, doc, getDoc, setDoc } from '@angular/fire/firestore';
+import { Firestore } from '@angular/fire/firestore';
+import { doc, getDoc, setDoc } from 'firebase/firestore';
 import { Auth } from '@angular/fire/auth';
 
 const DEFAULT_HARVESTERS = ['Harvester 1'];

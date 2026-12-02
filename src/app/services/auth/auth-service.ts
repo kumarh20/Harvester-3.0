@@ -1,9 +1,10 @@
 import { Injectable } from '@angular/core';
-import { Auth, type User } from '@angular/fire/auth';
+import { Auth } from '@angular/fire/auth';
 import {
   createUserWithEmailAndPassword,
   signInWithEmailAndPassword,
-  signOut
+  signOut,
+  type User
 } from 'firebase/auth';
 
 @Injectable({ providedIn: 'root' })

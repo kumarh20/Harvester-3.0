@@ -1,11 +1,21 @@
-import { initializeApp, provideFirebaseApp, getApp } from '@angular/fire/app';
+import { provideFirebaseApp } from '@angular/fire/app';
 import { ApplicationConfig, provideBrowserGlobalErrorListeners, provideZonelessChangeDetection } from '@angular/core';
 import { provideRouter, withHashLocation, withNavigationErrorHandler } from '@angular/router';
 import { provideAnimationsAsync } from '@angular/platform-browser/animations/async';
 import { provideHttpClient, withInterceptors } from '@angular/common/http';
 import { routes } from './app.routes';
-import { getFirestore, initializeFirestore, persistentLocalCache, persistentMultipleTabManager, provideFirestore } from '@angular/fire/firestore';
-import { provideAuth, getAuth } from '@angular/fire/auth';
+import { provideFirestore } from '@angular/fire/firestore';
+import { provideAuth } from '@angular/fire/auth';
+import { initializeApp, getApp } from 'firebase/app';
+import {
+  getFirestore,
+  initializeFirestore,
+  memoryLocalCache,
+  persistentLocalCache,
+  persistentMultipleTabManager
+} from 'firebase/firestore';
+import { browserLocalPersistence, getAuth, initializeAuth } from 'firebase/auth';
+import { Capacitor } from '@capacitor/core';
 import { DateAdapter, MAT_DATE_FORMATS, MAT_DATE_LOCALE } from '@angular/material/core';
 import { CustomDateAdapter, CUSTOM_DATE_FORMATS } from './core/adapters/custom-date-adapter';
 import { apiInterceptor } from './core/interceptors/api.interceptor';
@@ -46,17 +56,36 @@ export const appConfig: ApplicationConfig = {
     provideHttpClient(withInterceptors([apiInterceptor])),
     provideFirebaseApp(() => initializeApp(firebaseConfig)),
     provideFirestore(() => {
+      const app = getApp();
       try {
-        return initializeFirestore(getApp(), {
+        if (Capacitor.isNativePlatform()) {
+          return initializeFirestore(app, {
+            localCache: memoryLocalCache(),
+            experimentalAutoDetectLongPolling: true
+          });
+        }
+        return initializeFirestore(app, {
           localCache: persistentLocalCache({
             tabManager: persistentMultipleTabManager()
           })
         });
       } catch {
-        return getFirestore();
+        return getFirestore(app);
       }
     }),
-    provideAuth(() => getAuth()),
+    provideAuth(() => {
+      const app = getApp();
+      try {
+        if (Capacitor.isNativePlatform() && Capacitor.getPlatform() === 'ios') {
+          return initializeAuth(app, {
+            persistence: [browserLocalPersistence]
+          });
+        }
+        return getAuth(app);
+      } catch {
+        return getAuth(app);
+      }
+    }),
     { provide: DateAdapter, useClass: CustomDateAdapter },
     { provide: MAT_DATE_FORMATS, useValue: CUSTOM_DATE_FORMATS },
     { provide: MAT_DATE_LOCALE, useValue: 'en-GB' }

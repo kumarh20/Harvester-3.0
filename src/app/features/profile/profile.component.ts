@@ -12,7 +12,9 @@ import { HarvesterService } from '../../core/services/harvester.service';
 import { RecordsService } from '../../core/services/records.service';
 import { ToastService } from '../../shared/services/toast.service';
 import { Router } from '@angular/router';
-import { Auth, authState, User } from '@angular/fire/auth';
+import { Auth } from '@angular/fire/auth';
+import { type User } from 'firebase/auth';
+import { observeAuthState } from '../../core/utils/firebase-auth.utils';
 import { ProfileDialogComponent, ProfileDialogData } from '../../shared/components/profile-dialog/profile-dialog.component';
 import { firstValueFrom } from 'rxjs';
 import { AppNavigationService } from '../../core/services/app-navigation.service';
@@ -75,7 +77,7 @@ export class ProfileComponent implements OnInit {
   ) {}
 
   ngOnInit(): void {
-    authState(this.auth).subscribe((user) => {
+    observeAuthState(this.auth).subscribe((user) => {
       this.currentUser.set(user);
       if (user) {
         this.loadProfile();

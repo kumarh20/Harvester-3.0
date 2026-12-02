@@ -1,6 +1,6 @@
 import { Injectable } from '@angular/core';
+import { Firestore } from '@angular/fire/firestore';
 import {
-  Firestore,
   collection,
   addDoc,
   doc,
@@ -11,7 +11,7 @@ import {
   setDoc,
   query,
   where
-} from '@angular/fire/firestore';
+} from 'firebase/firestore';
 import { Auth } from '@angular/fire/auth';
 
 @Injectable({ providedIn: 'root' })

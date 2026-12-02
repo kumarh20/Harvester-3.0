@@ -1,6 +1,6 @@
 import { Injectable, signal, computed, OnDestroy } from '@angular/core';
+import { Firestore } from '@angular/fire/firestore';
 import {
-  Firestore,
   doc,
   getDoc,
   setDoc,
@@ -11,8 +11,8 @@ import {
   getDocs,
   deleteDoc,
   onSnapshot,
-  Unsubscribe
-} from '@angular/fire/firestore';
+  type Unsubscribe
+} from 'firebase/firestore';
 import { Auth } from '@angular/fire/auth';
 import { FleetGroup, FleetMember, FleetInvite, UserFleetRole } from '../models/fleet.model';
 import { Record } from '../models/record.model';

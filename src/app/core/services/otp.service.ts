@@ -1,7 +1,7 @@
 import { Injectable } from '@angular/core';
 import { HttpClient } from '@angular/common/http';
-import { Auth, type UserCredential } from '@angular/fire/auth';
-import { signInWithCustomToken } from 'firebase/auth';
+import { Auth } from '@angular/fire/auth';
+import { signInWithCustomToken, type UserCredential } from 'firebase/auth';
 import { firstValueFrom } from 'rxjs';
 
 /**

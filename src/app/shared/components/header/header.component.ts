@@ -4,8 +4,9 @@ import { MatIconModule } from '@angular/material/icon';
 import { MatDialog, MatDialogModule } from '@angular/material/dialog';
 import { Router, NavigationEnd } from '@angular/router';
 import { filter } from 'rxjs/operators';
-import { Auth, authState, User } from '@angular/fire/auth';
-import { signOut } from 'firebase/auth';
+import { Auth } from '@angular/fire/auth';
+import { signOut, type User } from 'firebase/auth';
+import { observeAuthState } from '../../../core/utils/firebase-auth.utils';
 import { TranslationService } from '../../services/translation.service';
 import { LanguageService } from '../../services/language.service';
 import { ThemeService } from '../../services/theme.service';
@@ -132,7 +133,7 @@ export class HeaderComponent implements OnInit {
 
   ngOnInit(): void {
     // Listen to auth state changes and update signal
-    authState(this.auth).subscribe((user) => {
+    observeAuthState(this.auth).subscribe((user) => {
       this.ngZone.run(() => {
         this.currentUser.set(user);
         if (user) {

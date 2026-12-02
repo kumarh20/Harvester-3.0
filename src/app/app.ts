@@ -13,8 +13,9 @@ import { TranslationService } from './shared/services/translation.service';
 import { LanguageService } from './shared/services/language.service';
 import { ThemeService } from './shared/services/theme.service';
 import { FleetService } from './core/services/fleet.service';
-import { Auth, authState } from '@angular/fire/auth';
+import { Auth } from '@angular/fire/auth';
 import { IdleService } from './core/services/idle-service';
+import { observeAuthState } from './core/utils/firebase-auth.utils';
 
 interface NavItem {
   label: string;
@@ -80,7 +81,7 @@ export class App implements OnInit {
   }
 
   ngOnInit(): void {
-    authState(this.auth).subscribe((user) => {
+    observeAuthState(this.auth).subscribe((user) => {
       // Run inside Angular zone for proper change detection on Safari/iOS
       this.ngZone.run(() => {
         if (user) {

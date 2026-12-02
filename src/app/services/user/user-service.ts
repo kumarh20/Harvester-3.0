@@ -1,6 +1,6 @@
 import { Injectable, signal } from '@angular/core';
+import { Firestore } from '@angular/fire/firestore';
 import {
-  Firestore,
   doc,
   setDoc,
   getDoc,
@@ -10,7 +10,7 @@ import {
   where,
   limit,
   serverTimestamp
-} from '@angular/fire/firestore';
+} from 'firebase/firestore';
 
 export interface UserProfileData {
   uid?: string;
