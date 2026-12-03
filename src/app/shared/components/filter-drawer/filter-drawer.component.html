@@ -1,4 +1,5 @@
-<!-- Shared Reusable Side Filter Drawer Backdrop -->
+<!-- Shared Reusable Side Filter Drawer Portal Root -->
+<div #drawerPortalRoot class="filter-drawer-portal-root">
 @if (isOpen) {
   <div class="filter-drawer-backdrop" (click)="onClose()" [id]="drawerId + '-backdrop'"></div>
 }
@@ -562,3 +563,4 @@
     </button>
   </div>
 </aside>
+</div>

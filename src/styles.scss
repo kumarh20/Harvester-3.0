@@ -199,8 +199,9 @@ html,
 body {
     margin: 0;
     padding: 0;
-    height: 100%;
-    background-color: #062612;
+    min-height: 100%;
+    min-height: 100dvh;
+    background-color: var(--bg-primary, #EEF5EF);
     font-family: 'Noto Sans Devanagari', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
@@ -210,13 +211,13 @@ body {
 }
 
 body {
-    padding-top: env(safe-area-inset-top);
+    padding-top: 0;
     color: var(--text-primary);
-    overflow-x: hidden;
+    overflow-x: clip;
     transition: background-color 0.35s cubic-bezier(0.4, 0, 0.2, 1), color 0.35s ease;
 }
 
-/* 📱 Mobile Status Bar / Notch Safe Area Background Cover - Deep Forest Green */
+/* 📱 Mobile Status Bar / Notch Safe Area Background Cover - Deep Forest Green (sits behind header & filter drawer) */
 body::before {
     content: '';
     position: fixed;
@@ -226,7 +227,7 @@ body::before {
     height: env(safe-area-inset-top, 0px);
     background-color: #062612;
     background: linear-gradient(180deg, #041c0d 0%, #062612 100%);
-    z-index: 1001;
+    z-index: 999;
     pointer-events: none;
 }
 
@@ -235,7 +236,7 @@ body:has(.kisan-records-page),
 body:has(.kisan-detail-main),
 body:has(.in-farmer-detail) {
     padding-top: 0 !important;
-    background-color: #062612 !important;
+    background-color: var(--bg-primary, #F8FAF8) !important;
 
     &::before {
         background-color: #062612 !important;
@@ -1470,13 +1471,17 @@ input[type="date"] {
 // ==========================================
 // Filter Side Drawer (Green App Theme)
 // ==========================================
+.filter-drawer-portal-root {
+  display: contents;
+}
+
 .filter-drawer-backdrop {
   position: fixed;
   inset: 0;
   background: rgba(15, 23, 42, 0.55);
   backdrop-filter: blur(4px);
   -webkit-backdrop-filter: blur(4px);
-  z-index: 99998 !important;
+  z-index: 100004 !important;
   animation: filterBackdropFadeIn 0.25s cubic-bezier(0.4, 0, 0.2, 1);
 }
 
@@ -1499,7 +1504,7 @@ input[type="date"] {
   width: 250px;
   max-width: 70vw;
   background: #FFFFFF;
-  z-index: 99999 !important;
+  z-index: 100005 !important;
   box-shadow: -6px 0 28px rgba(0, 0, 0, 0.22);
   display: flex;
   flex-direction: column;

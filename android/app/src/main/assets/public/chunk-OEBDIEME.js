@@ -1,1 +1,0 @@
-import{_ as i}from"./chunk-2F3CCQF7.js";import{ba as e,rb as t}from"./chunk-TTFKUGFZ.js";var a=(()=>{class o{static \u0275fac=function(r){return new(r||o)};static \u0275mod=t({type:o});static \u0275inj=e({imports:[i]})}return o})();export{a};

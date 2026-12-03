@@ -4,12 +4,14 @@ const config: CapacitorConfig = {
   appId: 'com.harvester.app',
   appName: 'Harvester Wala',
   webDir: 'dist',
+  backgroundColor: '#062612',
   server: {
     androidScheme: 'https',
     iosScheme: 'capacitor'
   },
   ios: {
-    contentInset: 'automatic'
+    contentInset: 'never',
+    backgroundColor: '#062612'
   }
 };
 

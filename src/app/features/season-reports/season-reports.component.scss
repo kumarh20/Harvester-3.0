@@ -11,7 +11,7 @@
 
 .season-nav-header {
   position: sticky;
-  top: 0;
+  top: calc(64px + env(safe-area-inset-top, 0px));
   z-index: 50;
   background: rgba(255, 255, 255, 0.95);
   backdrop-filter: blur(12px);

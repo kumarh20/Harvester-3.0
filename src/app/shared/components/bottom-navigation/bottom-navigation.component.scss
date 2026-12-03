@@ -14,7 +14,7 @@
 // ==========================================
 .floating-navigation {
     position: fixed;
-    bottom: 12px;
+    bottom: calc(10px + env(safe-area-inset-bottom, 0px));
     left: 50%;
     transform: translateX(-50%);
     width: calc(100% - 24px);
@@ -26,7 +26,7 @@
     transition: all 0.3s cubic-bezier(0.4, 0, 0.2, 1);
 
     @media (max-width: 380px) {
-        bottom: 8px;
+        bottom: calc(8px + env(safe-area-inset-bottom, 0px));
         width: calc(100% - 16px);
     }
 }
@@ -358,11 +358,11 @@
 // 📱 COMPACT ULTRA-SLIM DOCK (When text labels are hidden)
 // ==========================================
 .floating-navigation.compact-dock {
-    bottom: 12px;
+    bottom: calc(10px + env(safe-area-inset-bottom, 0px));
     max-width: 400px;
     
     @media (max-width: 380px) {
-        bottom: 8px;
+        bottom: calc(8px + env(safe-area-inset-bottom, 0px));
         max-width: calc(100% - 16px);
     }
 }

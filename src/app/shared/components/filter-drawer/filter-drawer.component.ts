@@ -1,5 +1,5 @@
-import { Component, Input, Output, EventEmitter, signal, inject } from '@angular/core';
-import { CommonModule } from '@angular/common';
+import { Component, Input, Output, EventEmitter, signal, inject, ViewChild, ElementRef, AfterViewInit, OnDestroy, PLATFORM_ID } from '@angular/core';
+import { CommonModule, DOCUMENT, isPlatformBrowser } from '@angular/common';
 import { MatIconModule } from '@angular/material/icon';
 import { MatDialog } from '@angular/material/dialog';
 import { TranslationService } from '../../services/translation.service';
@@ -27,11 +27,31 @@ export interface DateFilterCounts {
   imports: [CommonModule, MatIconModule],
   templateUrl: './filter-drawer.component.html'
 })
-export class FilterDrawerComponent {
+export class FilterDrawerComponent implements AfterViewInit, OnDestroy {
   public translationService = inject(TranslationService);
   public seasonService = inject(SeasonService);
   public harvesterService = inject(HarvesterService);
   private dialog = inject(MatDialog);
+  private document = inject(DOCUMENT);
+  private platformId = inject(PLATFORM_ID);
+  private isBrowser = isPlatformBrowser(this.platformId);
+
+  @ViewChild('drawerPortalRoot') drawerPortalRoot?: ElementRef<HTMLElement>;
+
+  ngAfterViewInit(): void {
+    if (this.isBrowser && this.drawerPortalRoot?.nativeElement) {
+      this.document.body.appendChild(this.drawerPortalRoot.nativeElement);
+    }
+  }
+
+  ngOnDestroy(): void {
+    if (this.isBrowser) {
+      const portalEl = this.drawerPortalRoot?.nativeElement;
+      if (portalEl && portalEl.parentNode) {
+        portalEl.parentNode.removeChild(portalEl);
+      }
+    }
+  }
 
   get isHi(): boolean {
     return this.translationService.getCurrentLanguage() === 'hi';
