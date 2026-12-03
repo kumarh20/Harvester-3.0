@@ -66,7 +66,7 @@ module.exports = async function handler(req, res) {
     }
 
     const authKey = process.env.MSG91_AUTH_KEY;
-    const integratedNumber = process.env.MSG91_WHATSAPP_NUMBER || '15553468317';
+    const integratedNumber = String(process.env.MSG91_WHATSAPP_NUMBER || '15553468317').replace(/\D/g, '');
 
     if (!authKey) {
       console.error('Missing MSG91 credentials in environment variables.');
@@ -134,12 +134,12 @@ module.exports = async function handler(req, res) {
     // 3. Generate random 6-digit OTP
     const otp = Math.floor(100000 + Math.random() * 900000).toString();
 
-    // 3. Store OTP in Firestore collection 'otps' with document ID = cleanPhone
-    // Expires in 5 minutes
+    // Store OTP in Firestore collection 'otps' with document ID = cleanPhone (expires in 5 minutes)
     const now = Date.now();
     const expiresAtDate = new Date(now + 5 * 60 * 1000);
+    const otpDocRef = db.collection('otps').doc(cleanPhone);
 
-    await db.collection('otps').doc(cleanPhone).set({
+    await otpDocRef.set({
       otp: otp,
       phoneNumber: cleanPhone,
       expiresAt: firebaseAdmin.firestore.Timestamp.fromDate(expiresAtDate),
@@ -147,10 +147,44 @@ module.exports = async function handler(req, res) {
       createdAt: firebaseAdmin.firestore.Timestamp.now()
     });
 
-    // 4. Call MSG91 WhatsApp Outbound API using template 'login_otp'
-    const msg91Endpoint = 'https://api.msg91.com/api/v5/whatsapp/whatsapp-outbound-message/bulk/';
+    // 4. Call MSG91 WhatsApp Outbound API v5 using template 'login_otp'
+    const msg91Endpoint = 'https://control.msg91.com/api/v5/whatsapp/whatsapp-outbound-message/bulk/';
+    const templateName = process.env.MSG91_TEMPLATE_NAME || 'login_otp';
     const languageCode = process.env.MSG91_TEMPLATE_LANG || 'en';
     const namespace = process.env.MSG91_TEMPLATE_NAMESPACE || '7361e882_3e06_4801_8367_0d870584da11';
+
+    const components = {
+      body_1: {
+        type: 'text',
+        value: otp
+      }
+    };
+
+    if (process.env.MSG91_INCLUDE_BUTTON !== 'false') {
+      components.button_1 = {
+        subtype: 'url',
+        type: 'text',
+        value: otp
+      };
+    }
+
+    const templateObj = {
+      name: templateName,
+      language: {
+        code: languageCode,
+        policy: 'deterministic'
+      },
+      to_and_components: [
+        {
+          to: [`91${cleanPhone}`],
+          components
+        }
+      ]
+    };
+
+    if (namespace && namespace !== 'none') {
+      templateObj.namespace = namespace;
+    }
 
     const msg91Payload = {
       integrated_number: integratedNumber,
@@ -158,46 +192,30 @@ module.exports = async function handler(req, res) {
       payload: {
         messaging_product: 'whatsapp',
         type: 'template',
-        template: {
-          name: 'login_otp',
-          language: {
-            code: languageCode,
-            policy: 'deterministic'
-          },
-          namespace: namespace,
-          to_and_components: [
-            {
-              to: [`91${cleanPhone}`],
-              components: {
-                body_1: {
-                  type: 'text',
-                  value: otp
-                },
-                button_1: {
-                  subtype: 'url',
-                  type: 'text',
-                  value: otp
-                }
-              }
-            }
-          ]
-        }
+        template: templateObj
       }
     };
 
-    const response = await axios.post(msg91Endpoint, msg91Payload, {
-      headers: {
-        authkey: authKey,
-        'Content-Type': 'application/json'
-      },
-      timeout: 10000
-    });
+    let response;
+    try {
+      response = await axios.post(msg91Endpoint, msg91Payload, {
+        headers: {
+          authkey: authKey,
+          'Content-Type': 'application/json'
+        },
+        timeout: 10000
+      });
+    } catch (msg91Err) {
+      await otpDocRef.delete().catch(() => {});
+      throw msg91Err;
+    }
 
     console.log(`[send-otp] OTP generated and sent to +91${cleanPhone}. MSG91 response:`, response.data);
 
     // Check if MSG91 returned an application-level error
     const data = response.data;
     if (data && (data.status === 'error' || data.status === 'fail' || data.type === 'error' || data.hasError)) {
+      await otpDocRef.delete().catch(() => {});
       return res.status(400).json({
         success: false,
         message: data.message || 'MSG91 error delivering WhatsApp message.',
@@ -212,13 +230,22 @@ module.exports = async function handler(req, res) {
     });
 
   } catch (error) {
-    console.error('[send-otp] Error sending OTP:', error?.response?.data || error?.message || error);
-    
-    const apiError = error?.response?.data?.message || error?.message;
+    const msg91ErrorData = error?.response?.data;
+    console.error('[send-otp] Error sending OTP:', msg91ErrorData || error?.message || error);
+
+    const apiError =
+      msg91ErrorData?.message ||
+      msg91ErrorData?.errors ||
+      msg91ErrorData?.data ||
+      (typeof msg91ErrorData === 'string' ? msg91ErrorData : null) ||
+      error?.message;
+
     return res.status(500).json({
       success: false,
       message: 'Failed to send WhatsApp OTP. Please check your number or try again / व्हाट्सएप ओटीपी भेजने में विफल। कृपया पुनः प्रयास करें।',
-      details: apiError
+      details: apiError,
+      msg91Status: error?.response?.status || null,
+      msg91Response: msg91ErrorData || null
     });
   }
 };

@@ -62,8 +62,13 @@ export class OtpService {
         error?.message ||
         'Could not reach the OTP service. Please verify your connection.';
       
+      if (errorObj?.details || errorObj?.msg91Response) {
+        console.error('[OtpService] Send OTP backend failure:', errorObj.details || errorObj.msg91Response);
+      }
+
       const customErr: any = new Error(errMsg);
       customErr.code = errorObj?.code;
+      customErr.details = errorObj?.details;
       throw customErr;
     }
   }

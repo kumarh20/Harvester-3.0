@@ -14,10 +14,11 @@ const auth = admin.auth();
 // Define MSG91 Secret
 const MSG91_AUTH_KEY = defineSecret('MSG91_AUTH_KEY');
 
-const MSG91_WHATSAPP_ENDPOINT = 'https://api.msg91.com/api/v5/whatsapp/whatsapp-outbound-message/bulk/';
-const MSG91_INTEGRATED_NUMBER = '15553468317';
-const MSG91_TEMPLATE_NAME = 'login_otp';
-const MSG91_TEMPLATE_LANG = 'en';
+const MSG91_WHATSAPP_ENDPOINT = 'https://control.msg91.com/api/v5/whatsapp/whatsapp-outbound-message/bulk/';
+const MSG91_INTEGRATED_NUMBER = process.env.MSG91_WHATSAPP_NUMBER || '15553468317';
+const MSG91_TEMPLATE_NAME = process.env.MSG91_TEMPLATE_NAME || 'login_otp';
+const MSG91_TEMPLATE_LANG = process.env.MSG91_TEMPLATE_LANG || 'en';
+const MSG91_TEMPLATE_NAMESPACE = process.env.MSG91_TEMPLATE_NAMESPACE || '7361e882_3e06_4801_8367_0d870584da11';
 
 const OTP_EXPIRY_SECONDS = 300; // 5 minutes
 const RESEND_COOLDOWN_SECONDS = 45; // 45 seconds cooldown
@@ -139,7 +140,7 @@ export const sendWhatsAppOtp = onCall(
       integrated_number: MSG91_INTEGRATED_NUMBER,
       content_type: 'template',
       payload: {
-        to: msg91Recipient,
+        messaging_product: 'whatsapp',
         type: 'template',
         template: {
           name: MSG91_TEMPLATE_NAME,
@@ -147,17 +148,23 @@ export const sendWhatsAppOtp = onCall(
             code: MSG91_TEMPLATE_LANG,
             policy: 'deterministic',
           },
-          components: {
-            body_1: {
-              type: 'text',
-              value: otp,
+          namespace: MSG91_TEMPLATE_NAMESPACE,
+          to_and_components: [
+            {
+              to: [msg91Recipient],
+              components: {
+                body_1: {
+                  type: 'text',
+                  value: otp,
+                },
+                button_1: {
+                  subtype: 'url',
+                  type: 'text',
+                  value: otp,
+                },
+              },
             },
-            button_1: {
-              subtype: 'url',
-              type: 'text',
-              value: otp,
-            },
-          },
+          ],
         },
       },
     };
