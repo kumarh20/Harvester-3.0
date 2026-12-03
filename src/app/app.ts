@@ -206,7 +206,8 @@ export class App implements OnInit {
   }
 
   showNavigation = computed(() => {
-    return !(this.activeRoute().includes('auth'));
+    const route = this.activeRoute();
+    return !(route.includes('auth') || route.includes('whatsapp-login'));
   });
 
   /**

@@ -14,7 +14,7 @@
     }
 
     <!-- Main Content Area -->
-    <main class="main-content" [class.kisan-detail-main]="recordsService.isKisanDetailPageOpen()">
+    <main class="main-content" [class.kisan-detail-main]="recordsService.isKisanDetailPageOpen()" [class.no-bottom-nav]="!showNavigation()">
         <router-outlet />
     </main>
 

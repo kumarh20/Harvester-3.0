@@ -11,14 +11,6 @@
         <div class="wave"></div>
     </div>
 
-    <!-- Back Button (Shown on LOGIN and SIGNUP) -->
-    @if (currentState() !== 'WELCOME') {
-    <button class="back-button" (click)="setState('WELCOME')" mat-icon-button>
-      <mat-icon>arrow_back</mat-icon>
-      <span>{{ translationService.get('auth.back') }}</span>
-    </button>
-    }
-
     <!-- Responsive Main Layout (Multi-Screen & Monitor Friendly) -->
     <div class="auth-responsive-layout">
         <!-- Desktop Brand Side Panel (Optimized for Laptops, Desktops & Ultra-Wide Monitors) -->
@@ -64,6 +56,14 @@
 
         <!-- White Card Container -->
         <div class="auth-card">
+
+            <!-- Back Button (Shown on LOGIN and SIGNUP) -->
+            @if (currentState() !== 'WELCOME') {
+            <button class="back-button" type="button" (click)="setState('WELCOME')" aria-label="Back">
+              <mat-icon>arrow_back</mat-icon>
+              <span>{{ translationService.get('auth.back') }}</span>
+            </button>
+            }
 
             <!-- STATE 1: WELCOME -->
             @if (currentState() === 'WELCOME') {

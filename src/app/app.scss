@@ -145,6 +145,14 @@
         padding-bottom: calc(92px + env(safe-area-inset-bottom, 0px)); // Safe margin for modern floating Instagram dock + home indicator
     }
 
+    &.no-bottom-nav {
+        padding-bottom: env(safe-area-inset-bottom, 0px);
+
+        @media (max-width: 768px) {
+            padding-bottom: env(safe-area-inset-bottom, 0px);
+        }
+    }
+
     &.kisan-detail-main {
         padding-top: 0 !important;
         background: #F8FAF8;

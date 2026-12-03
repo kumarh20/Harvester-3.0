@@ -18,25 +18,29 @@ $border-color: #E5E7EB;
 // ============================================
 .auth-page {
     position: relative;
-    min-height: 100vh;
+    min-height: calc(100vh - 64px - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px));
+    min-height: calc(100dvh - 64px - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px));
     width: 100%;
-    background: $bg-page;
-    overflow-y: auto;
+    background: transparent;
+    overflow-y: visible;
     overflow-x: hidden;
     display: flex;
     flex-direction: column;
     align-items: center;
     justify-content: center;
-    padding: 32px 16px;
+    padding: 24px 16px;
     box-sizing: border-box;
+    overscroll-behavior: contain;
 
-    @media (max-width: 600px) {
-        padding: 20px 12px;
+    @media (max-width: 991px) {
+        padding: 10px 12px;
+        justify-content: center;
     }
 
-    @media (max-height: 640px) {
-        padding: 16px 12px;
+    @media (max-height: 520px) {
+        padding: 10px 12px;
         justify-content: flex-start;
+        overflow-y: auto;
     }
 }
 
@@ -45,12 +49,9 @@ $border-color: #E5E7EB;
 // ============================================
 .abstract-background {
     position: fixed;
-    top: 0;
-    left: 0;
-    right: 0;
-    bottom: 0;
-    height: 100vh;
-    width: 100vw;
+    inset: 0;
+    height: 100%;
+    width: 100%;
     background: radial-gradient(circle at 80% 20%, rgba(186, 230, 253, 0.3), transparent 50%), radial-gradient(circle at 20% 80%, rgba(59, 130, 246, 0.25), #104c89 55%), linear-gradient(180deg, rgb(16 76 137) 0%, rgb(17 78 142) 40%, rgb(17 78 142) 75%, rgb(15 74 133) 100%);
     overflow: hidden;
     z-index: 1;
@@ -223,23 +224,22 @@ $border-color: #E5E7EB;
 // BACK BUTTON
 // ============================================
 .back-button {
-    position: fixed;
-    top: 20px;
-    left: 20px;
-    z-index: 30;
-    background: rgba(0, 0, 0, 0.45);
-    color: white;
+    position: absolute;
+    top: 14px;
+    left: 14px;
+    z-index: 15;
+    background: rgba(17, 24, 39, 0.07);
+    color: $text-primary;
     border-radius: 50%;
-    width: 44px;
-    height: 44px;
-    display: flex;
+    width: 36px;
+    height: 36px;
+    display: inline-flex;
     align-items: center;
     justify-content: center;
     border: none;
     cursor: pointer;
     transition: all 0.2s ease;
-    backdrop-filter: blur(10px);
-    -webkit-backdrop-filter: blur(10px);
+    padding: 0;
     mat-icon {
         font-size: 20px;
         width: 20px;
@@ -247,13 +247,13 @@ $border-color: #E5E7EB;
     }
     span {
         display: none;
-        margin-left: 8px;
-        font-size: 14px;
-        font-weight: 500;
+        margin-left: 6px;
+        font-size: 13px;
+        font-weight: 600;
     }
     &:hover {
-        background: rgba(0, 0, 0, 0.65);
-        transform: scale(1.05);
+        background: rgba(17, 24, 39, 0.14);
+        transform: scale(1.04);
     }
     &:active {
         opacity: 0.8;
@@ -429,11 +429,12 @@ $border-color: #E5E7EB;
     display: flex;
     flex-direction: column;
     box-sizing: border-box;
+    overflow: visible;
     transition: all 0.3s ease;
 
-    @media (max-width: 480px) {
-        border-radius: 24px;
-        padding: 24px 18px;
+    @media (max-width: 600px) {
+        border-radius: 22px;
+        padding: 18px 16px;
         max-width: 100%;
     }
 
@@ -454,6 +455,7 @@ $border-color: #E5E7EB;
     flex: 1;
     display: flex;
     flex-direction: column;
+    overflow: visible;
 }
 
 // ============================================
@@ -464,10 +466,18 @@ $border-color: #E5E7EB;
     align-items: center;
     text-align: center;
     padding: 40px 0;
+
+    @media (max-width: 600px) {
+        padding: 20px 0;
+    }
 }
 
 .welcome-content {
     margin-bottom: 48px;
+
+    @media (max-width: 600px) {
+        margin-bottom: 24px;
+    }
 }
 
 .welcome-title {
@@ -571,6 +581,10 @@ $border-color: #E5E7EB;
 // ============================================
 .form-state {
     padding-top: 8px;
+
+    @media (max-width: 600px) {
+        padding-top: 2px;
+    }
 }
 
 .form-title {
@@ -580,6 +594,11 @@ $border-color: #E5E7EB;
     margin: 0 0 24px 0;
     text-align: center;
     letter-spacing: -0.3px;
+
+    @media (max-width: 600px) {
+        font-size: 19px;
+        margin-bottom: 14px;
+    }
 }
 
 form {
@@ -589,18 +608,27 @@ form {
 // Material Form Field Styling
 .auth-form-field {
     width: 100%;
-    margin-bottom: 16px;
+    margin-bottom: 14px;
+
+    @media (max-width: 600px) {
+        margin-bottom: 10px;
+    }
 
     // Outline style
     ::ng-deep {
         .mat-mdc-text-field-wrapper {
             background: $bg-input;
             border-radius: 12px;
+            overflow: visible;
         }
 
         .mat-mdc-form-field-flex {
             height: 52px;
             align-items: center;
+
+            @media (max-width: 600px) {
+                height: 46px;
+            }
         }
 
         .mat-mdc-form-field-infix {
@@ -609,6 +637,11 @@ form {
             min-height: 52px;
             padding-top: 0 !important;
             padding-bottom: 0 !important;
+            overflow: visible;
+
+            @media (max-width: 600px) {
+                min-height: 46px;
+            }
         }
 
         // Outline border
@@ -637,22 +670,23 @@ form {
             color: $primary !important;
         }
 
-        // Input text
+        // Input text (16px on mobile prevents iOS Safari / WKWebView focus zoom & scroll)
         .mat-mdc-input-element {
-            color: $text-primary;
-            font-size: 15px;
+            color: $text-primary !important;
+            font-size: 16px;
             font-weight: 500;
             line-height: normal;
             vertical-align: middle;
             margin: 0;
             padding: 0;
+            overflow: hidden;
         }
 
         // Placeholder
         .mat-mdc-input-element::placeholder {
             color: $text-secondary;
             opacity: 0.65;
-            font-size: 14.5px;
+            font-size: 14px;
             font-weight: 400;
         }
 
@@ -748,11 +782,18 @@ form {
     align-items: center;
     gap: 6px;
     font-size: 12px;
-    margin-top: -8px;
-    margin-bottom: 12px;
+    margin-top: -6px;
+    margin-bottom: 10px;
     padding: 0 4px;
-    line-height: 1.35;
+    line-height: 1.3;
     animation: fadeInSlide 0.2s ease-out;
+
+    @media (max-width: 600px) {
+        font-size: 11px;
+        margin-top: -5px;
+        margin-bottom: 7px;
+        line-height: 1.25;
+    }
 
     mat-icon {
         font-size: 15px;
@@ -837,7 +878,11 @@ form {
 }
 
 .form-checkbox {
-    margin-bottom: 20px;
+    margin-bottom: 18px;
+
+    @media (max-width: 600px) {
+        margin-bottom: 12px;
+    }
 }
 
 .checkbox-label {
@@ -900,8 +945,15 @@ form {
     font-size: 15px;
     font-weight: 500;
     text-transform: none;
-    margin-bottom: 20px;
+    margin-bottom: 16px;
     transition: all 0.2s ease;
+
+    @media (max-width: 600px) {
+        min-height: 44px !important;
+        height: 44px !important;
+        margin-bottom: 10px;
+    }
+
     &:hover:not(:disabled) {
         background: $primary-dark;
     }
@@ -1000,25 +1052,27 @@ form {
 // ============================================
 // RESPONSIVE SIZING FOR ALL SCREENS & MONITORS
 // ============================================
-@media (max-width: 480px) {
+@media (max-width: 600px) {
     .auth-card {
         width: 100%;
-        padding: 24px 18px;
+        padding: 18px 16px;
         min-height: auto;
     }
     .welcome-title {
         font-size: 24px;
     }
     .form-title {
-        font-size: 20px;
+        font-size: 19px;
     }
 }
 
-@media (min-width: 768px) {
+@media (min-width: 992px) {
     .back-button {
         width: auto;
-        padding: 0 16px;
+        padding: 0 14px;
         border-radius: 22px;
+        top: 18px;
+        left: 18px;
         span {
             display: inline;
         }
@@ -1062,20 +1116,18 @@ button:focus-visible {
 }
 
 
-mat-form-field {
-  box-shadow: 0 3px 8px rgba(0, 0, 0, 0.2);
-  max-height: 55px;
-  margin-bottom: 15px;
-  border-radius: 7px;
+.auth-page mat-form-field.auth-form-field {
+  box-shadow: 0 3px 8px rgba(0, 0, 0, 0.14);
+  border-radius: 12px;
 }
 
-.mdc-notched-outline__leading{
+.auth-page .mdc-notched-outline__leading {
   border-left: none !important;
 }
-.mat-mdc-notch-piece{
+.auth-page .mat-mdc-notch-piece {
   border: none !important;
 }
-.mdc-notched-outline__trailing{
+.auth-page .mdc-notched-outline__trailing {
   border-right: none !important;
 }
 
@@ -1129,10 +1181,14 @@ $whatsapp-hover: #1EBE5D;
 
 .whatsapp-card-header {
     text-align: center;
-    margin-bottom: 20px;
+    margin-bottom: 18px;
     display: flex;
     flex-direction: column;
     align-items: center;
+
+    @media (max-width: 600px) {
+        margin-bottom: 12px;
+    }
 }
 
 .whatsapp-badge-icon {
@@ -1144,12 +1200,23 @@ $whatsapp-hover: #1EBE5D;
     display: flex;
     align-items: center;
     justify-content: center;
-    margin-bottom: 12px;
+    margin-bottom: 10px;
 
     svg {
         width: 26px;
         height: 26px;
         fill: #25D366;
+    }
+
+    @media (max-width: 600px) {
+        width: 38px;
+        height: 38px;
+        margin-bottom: 6px;
+
+        svg {
+            width: 21px;
+            height: 21px;
+        }
     }
 }
 
@@ -1160,6 +1227,11 @@ $whatsapp-hover: #1EBE5D;
     line-height: 1.4;
     text-align: center;
     max-width: 280px;
+
+    @media (max-width: 600px) {
+        font-size: 12px;
+        line-height: 1.3;
+    }
 }
 
 .whatsapp-submit-btn {
@@ -1190,6 +1262,12 @@ $whatsapp-hover: #1EBE5D;
     font-size: 13px;
     color: $text-secondary;
 
+    @media (max-width: 600px) {
+        padding: 8px 12px;
+        margin-bottom: 10px;
+        font-size: 12.5px;
+    }
+
     strong {
         color: $text-primary;
     }
@@ -1214,9 +1292,14 @@ $whatsapp-hover: #1EBE5D;
     display: flex;
     align-items: center;
     justify-content: space-between;
-    margin-top: -6px;
-    margin-bottom: 16px;
+    margin-top: -4px;
+    margin-bottom: 14px;
     font-size: 12px;
+
+    @media (max-width: 600px) {
+        margin-top: -2px;
+        margin-bottom: 10px;
+    }
 
     .countdown-text {
         color: $text-secondary;
@@ -1269,8 +1352,13 @@ $whatsapp-hover: #1EBE5D;
 
 .login-with-password-text {
     text-align: center;
-    margin-top: 14px;
-    margin-bottom: 0;
+    margin-top: 10px;
+    margin-bottom: 4px;
+
+    @media (max-width: 600px) {
+        margin-top: 6px;
+        margin-bottom: 2px;
+    }
 }
 
 .login-with-password-link {

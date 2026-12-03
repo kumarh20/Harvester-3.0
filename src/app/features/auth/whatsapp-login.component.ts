@@ -183,13 +183,15 @@ import { AuthService } from '../../services/auth/auth-service';
   `,
   styles: [`
     .whatsapp-login-wrapper {
-      min-height: 100vh;
+      min-height: calc(100vh - 64px - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px));
+      min-height: calc(100dvh - 64px - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px));
       display: flex;
       align-items: center;
       justify-content: center;
-      padding: 16px;
+      padding: 12px;
       background: linear-gradient(135deg, #eef5ef 0%, #e3ede4 100%);
       font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
+      box-sizing: border-box;
     }
 
     .whatsapp-login-card {
@@ -198,37 +200,37 @@ import { AuthService } from '../../services/auth/auth-service';
       box-shadow: 0 10px 25px rgba(0, 0, 0, 0.08);
       width: 100%;
       max-width: 440px;
-      padding: 32px 24px;
+      padding: 24px 20px;
       box-sizing: border-box;
     }
 
     .card-header {
       text-align: center;
-      margin-bottom: 24px;
+      margin-bottom: 16px;
     }
 
     .whatsapp-icon-bubble {
       display: inline-flex;
       align-items: center;
       justify-content: center;
-      width: 56px;
-      height: 56px;
+      width: 48px;
+      height: 48px;
       background-color: #25D366;
       color: #ffffff;
       border-radius: 50%;
-      margin-bottom: 12px;
+      margin-bottom: 10px;
       box-shadow: 0 4px 12px rgba(37, 211, 102, 0.35);
     }
 
     .title {
-      font-size: 1.4rem;
+      font-size: 1.3rem;
       font-weight: 700;
       color: #1f2937;
-      margin: 0 0 6px;
+      margin: 0 0 4px;
     }
 
     .subtitle {
-      font-size: 0.9rem;
+      font-size: 0.85rem;
       color: #6b7280;
       margin: 0;
     }
@@ -236,8 +238,12 @@ import { AuthService } from '../../services/auth/auth-service';
     .auth-form {
       display: flex;
       flex-direction: column;
-      gap: 16px;
-      margin-top: 8px;
+      gap: 12px;
+      margin-top: 6px;
+    }
+
+    :host ::ng-deep .mat-mdc-input-element {
+      font-size: 16px;
     }
 
     .country-prefix {
