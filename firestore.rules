@@ -2,7 +2,9 @@ rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
 
-    // Helper functions
+    // -----------------------------
+    // Helper Functions
+    // -----------------------------
     function isAuthenticated() {
       return request.auth != null;
     }
@@ -11,56 +13,237 @@ service cloud.firestore {
       return isAuthenticated() && request.auth.uid == userId;
     }
 
-    // User profiles & settings (including embedded reminders fallback)
+    function callerPhoneFromAuth() {
+      return (request.auth.token.keys().hasAny(['phoneNumber']) && request.auth.token.phoneNumber is string)
+        ? request.auth.token.phoneNumber.replace('^[+]91', '')
+        : ((request.auth.token.keys().hasAny(['phone_number']) && request.auth.token.phone_number is string)
+          ? request.auth.token.phone_number.replace('^[+]91', '')
+          : ((request.auth.token.keys().hasAny(['email']) && request.auth.token.email is string && request.auth.token.email.matches('^[6-9][0-9]{9}@harvester[.]app$'))
+            ? request.auth.token.email.split('@')[0]
+            : (request.auth.uid.matches('^phone_[6-9][0-9]{9}$')
+              ? request.auth.uid.split('_')[1]
+              : ((exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+                  get(/databases/$(database)/documents/users/$(request.auth.uid)).data.keys().hasAny(['phone']) &&
+                  get(/databases/$(database)/documents/users/$(request.auth.uid)).data.phone is string)
+                ? get(/databases/$(database)/documents/users/$(request.auth.uid)).data.phone
+                : ''))));
+    }
+
+    function isPhoneOwner(phone) {
+      return isAuthenticated() && phone.matches('^[6-9][0-9]{9}$') && callerPhoneFromAuth() == phone;
+    }
+
+    function isCollaboratorAccount() {
+      return isAuthenticated() &&
+        exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.keys().hasAny(['fleetRole', 'joinedFleetId']) &&
+        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.fleetRole == 'collaborator' &&
+        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.joinedFleetId is string;
+    }
+
+    function isActiveCollaboratorOf(ownerUid) {
+      return isAuthenticated() &&
+        ownerUid is string &&
+        exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.fleetRole == 'collaborator' &&
+        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.joinedFleetId == ownerUid;
+    }
+
+    function hasInviteForFleet(fleetId) {
+      let phone = callerPhoneFromAuth();
+      return isAuthenticated() &&
+        phone.matches('^[6-9][0-9]{9}$') &&
+        exists(/databases/$(database)/documents/fleet_members_by_phone/$(phone)) &&
+        get(/databases/$(database)/documents/fleet_members_by_phone/$(phone)).data.fleetId == fleetId &&
+        get(/databases/$(database)/documents/fleet_members_by_phone/$(phone)).data.status != 'declined';
+    }
+
+    function validRoleTransition(userId) {
+      let joiningFleet = request.resource.data.keys().hasAny(['joinedFleetId']) ? request.resource.data.joinedFleetId : null;
+      let currentFleet = (resource != null && resource.data.keys().hasAny(['joinedFleetId'])) ? resource.data.joinedFleetId : null;
+      return joiningFleet == null ||
+        joiningFleet == currentFleet ||
+        hasInviteForFleet(joiningFleet);
+    }
+
+    // -----------------------------
+    // Non-PII Account Existence Directory
+    // -----------------------------
+    match /account_directory/{phone} {
+      allow get: if isAuthenticated();
+      allow list: if false;
+      allow create, update: if isAuthenticated() &&
+        phone.matches('^[6-9][0-9]{9}$') &&
+        request.resource.data.uid == request.auth.uid &&
+        request.resource.data.keys().hasOnly(['uid', 'name', 'exists', 'updatedAt']);
+      allow delete: if false;
+    }
+
+    // -----------------------------
+    // User Profiles, Preferences, Notifications & Saved Fields
+    // -----------------------------
     match /users/{userId} {
-      allow read, write: if isAuthenticated();
+      allow get: if isOwner(userId) ||
+        isActiveCollaboratorOf(userId) ||
+        (userId.matches('^phone_[6-9][0-9]{9}$') && isPhoneOwner(userId.split('_')[1]));
+      allow list: if false;
+      allow create: if isOwner(userId) &&
+        (!request.resource.data.keys().hasAny(['joinedFleetId']) || request.resource.data.joinedFleetId == null);
+      allow update: if (isOwner(userId) && validRoleTransition(userId)) ||
+        (isAuthenticated() &&
+          resource != null &&
+          resource.data.joinedFleetId == request.auth.uid &&
+          request.resource.data.diff(resource.data).affectedKeys().hasOnly(['joinedFleetId', 'fleetRole', 'assignedHarvester']) &&
+          request.resource.data.joinedFleetId == null &&
+          request.resource.data.fleetRole == 'owner');
+      allow delete: if isOwner(userId);
 
       match /{allSubcollections=**} {
-        allow read, write: if isAuthenticated();
+        allow read, write: if isOwner(userId);
       }
     }
 
-    // Records / Cutting entries
+    // -----------------------------
+    // Cutting Records (Collaborators can read team records & edit/delete ONLY their own)
+    // -----------------------------
     match /records/{recordId} {
-      allow read: if isAuthenticated();
-      allow write: if isAuthenticated();
+      allow read: if isAuthenticated() && (
+        resource.data.uid == request.auth.uid ||
+        (resource.data.keys().hasAny(['fleetId']) && (
+          resource.data.fleetId == request.auth.uid ||
+          isActiveCollaboratorOf(resource.data.fleetId)
+        )) ||
+        isActiveCollaboratorOf(resource.data.uid)
+      );
+
+      allow create: if isAuthenticated() &&
+        request.resource.data.uid == request.auth.uid &&
+        (!request.resource.data.keys().hasAny(['fleetId']) ||
+          request.resource.data.fleetId == request.auth.uid ||
+          isActiveCollaboratorOf(request.resource.data.fleetId));
+
+      allow update: if isAuthenticated() &&
+        (resource.data.uid == request.auth.uid ||
+          (resource.data.keys().hasAny(['fleetId']) && resource.data.fleetId == request.auth.uid)) &&
+        request.resource.data.uid == resource.data.uid;
+
+      allow delete: if isAuthenticated() && (
+        resource.data.uid == request.auth.uid ||
+        (resource.data.keys().hasAny(['fleetId']) && resource.data.fleetId == request.auth.uid)
+      );
     }
 
-    // Reminders / Bookings collection
+    // -----------------------------
+    // Reminders / Bookings (Collaborators can edit/delete ONLY their own)
+    // -----------------------------
     match /reminders/{reminderId} {
-      allow read: if isAuthenticated();
-      allow write: if isAuthenticated();
+      allow read: if isAuthenticated() && (
+        resource.data.uid == request.auth.uid ||
+        (resource.data.keys().hasAny(['fleetId']) && (
+          resource.data.fleetId == request.auth.uid ||
+          isActiveCollaboratorOf(resource.data.fleetId)
+        )) ||
+        isActiveCollaboratorOf(resource.data.uid)
+      );
+
+      allow create: if isAuthenticated() &&
+        request.resource.data.uid == request.auth.uid &&
+        (!request.resource.data.keys().hasAny(['fleetId']) ||
+          request.resource.data.fleetId == request.auth.uid ||
+          isActiveCollaboratorOf(request.resource.data.fleetId));
+
+      allow update: if isAuthenticated() &&
+        (resource.data.uid == request.auth.uid ||
+          (resource.data.keys().hasAny(['fleetId']) && resource.data.fleetId == request.auth.uid)) &&
+        request.resource.data.uid == resource.data.uid;
+
+      allow delete: if isAuthenticated() && (
+        resource.data.uid == request.auth.uid ||
+        (resource.data.keys().hasAny(['fleetId']) && resource.data.fleetId == request.auth.uid)
+      );
     }
 
-    // Seasons collection
+    // -----------------------------
+    // Seasons (Owner-only writes; collaborators read-only)
+    // -----------------------------
     match /seasons/{seasonId} {
-      allow read: if isAuthenticated();
-      allow write: if isAuthenticated();
+      allow read: if isAuthenticated() && (
+        resource.data.uid == request.auth.uid ||
+        isActiveCollaboratorOf(resource.data.uid)
+      );
+      allow create: if isAuthenticated() &&
+        request.resource.data.uid == request.auth.uid &&
+        !isCollaboratorAccount();
+      allow update, delete: if isAuthenticated() &&
+        resource.data.uid == request.auth.uid &&
+        !isCollaboratorAccount();
     }
 
-    // OTPs collection (server-side Firebase Admin only)
+    // -----------------------------
+    // OTPs Collection (Server-side Firebase Admin SDK only)
+    // -----------------------------
     match /otps/{phone} {
       allow read, write: if false;
     }
 
+    // -----------------------------
     // Fleet Groups
+    // -----------------------------
     match /fleet_groups/{fleetId} {
-      allow read, write: if isAuthenticated();
+      allow get: if isOwner(fleetId) ||
+        isActiveCollaboratorOf(fleetId) ||
+        hasInviteForFleet(fleetId);
+      allow list: if false;
+      allow create: if isOwner(fleetId) && request.resource.data.ownerUid == request.auth.uid;
+      allow update: if isOwner(fleetId) ||
+        ((isActiveCollaboratorOf(fleetId) || hasInviteForFleet(fleetId)) &&
+          request.resource.data.diff(resource.data).affectedKeys().hasOnly(['members', 'updatedAt']));
+      allow delete: if isOwner(fleetId);
     }
 
-    // Fleet Invites
-    match /fleet_invites/{inviteCode} {
-      allow read, write: if isAuthenticated();
-    }
-
-    // Fleet Members Phone Index
+    // -----------------------------
+    // Fleet Members Phone Index (Owner invites + Invite holder accept/decline)
+    // -----------------------------
     match /fleet_members_by_phone/{phone} {
-      allow read, write: if isAuthenticated();
+      allow list: if false;
+      allow get: if isAuthenticated() && (
+        isPhoneOwner(phone) ||
+        (resource != null && (resource.data.ownerUid == request.auth.uid || resource.data.fleetId == request.auth.uid))
+      );
+      allow create: if isAuthenticated() &&
+        phone.matches('^[6-9][0-9]{9}$') &&
+        request.resource.data.ownerUid == request.auth.uid &&
+        request.resource.data.fleetId == request.auth.uid &&
+        request.resource.data.status == 'pending';
+      allow update: if isAuthenticated() && (
+        (resource != null &&
+          (resource.data.ownerUid == request.auth.uid || resource.data.status == 'declined') &&
+          request.resource.data.ownerUid == request.auth.uid &&
+          request.resource.data.fleetId == request.auth.uid &&
+          (resource.data.ownerUid == request.auth.uid || request.resource.data.status == 'pending')) ||
+        (resource != null &&
+          isPhoneOwner(phone) &&
+          request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+            'status', 'memberUid', 'memberPhone', 'memberName', 'acceptedAt', 'declinedAt', 'updatedAt'
+          ]) &&
+          request.resource.data.fleetId == resource.data.fleetId &&
+          request.resource.data.ownerUid == resource.data.ownerUid &&
+          (request.resource.data.status == 'accepted' || request.resource.data.status == 'declined'))
+      );
+      allow delete: if isAuthenticated() && (
+        isPhoneOwner(phone) ||
+        (resource != null && resource.data.ownerUid == request.auth.uid)
+      );
     }
 
-    // Default authenticated access
+    // Deprecated Fleet Invites (disabled)
+    match /fleet_invites/{inviteCode} {
+      allow read, write: if false;
+    }
+
+    // Default Deny All Other Paths
     match /{document=**} {
-      allow read, write: if isAuthenticated();
+      allow read, write: if false;
     }
   }
 }

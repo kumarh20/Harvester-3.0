@@ -42,13 +42,15 @@ export const appConfig: ApplicationConfig = {
       withNavigationErrorHandler((error) => {
         const msg = error.error?.message || String(error.error || '');
         if (/Failed to fetch dynamically imported module|Importing a module script failed|Loading chunk/i.test(msg)) {
-          const key = 'chunk_reload_ts';
-          const lastReload = sessionStorage.getItem(key);
-          const now = Date.now();
-          if (!lastReload || now - parseInt(lastReload, 10) > 8000) {
-            sessionStorage.setItem(key, String(now));
-            window.location.reload();
-          }
+          try {
+            const state = (window.history.state && typeof window.history.state === 'object') ? window.history.state : {};
+            const lastReload = Number(state.chunkReloadTs || 0);
+            const now = Date.now();
+            if (!lastReload || now - lastReload > 8000) {
+              window.history.replaceState({ ...state, chunkReloadTs: now }, '');
+              window.location.reload();
+            }
+          } catch {}
         }
       })
     ),

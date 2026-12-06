@@ -1,4 +1,9 @@
-import { Injectable, signal } from '@angular/core';
+import { Injectable, computed, inject, signal } from '@angular/core';
+import { Auth } from '@angular/fire/auth';
+import { Firestore } from '@angular/fire/firestore';
+import { doc, getDoc, setDoc } from 'firebase/firestore';
+import { observeAuthState } from '../utils/firebase-auth.utils';
+import { UserPreferencesService } from './user-preferences.service';
 
 export interface GeoPoint {
   lat: number;
@@ -26,40 +31,60 @@ export interface SavedFieldMeasurement {
   providedIn: 'root'
 })
 export class LandMeasurementService {
-  private readonly STORAGE_KEY = 'harvester_saved_fields';
+  private firestore = inject(Firestore);
+  private auth = inject(Auth);
+  private userPreferences = inject(UserPreferencesService);
 
-  // Saved field measurements signal
+  // Saved field measurements signal (Firestore-backed, in-memory cached)
   savedFields = signal<SavedFieldMeasurement[]>([]);
 
   // Configurable Bigha ratio per Acre (Default North India: 1 Acre = 1.6 Bigha)
-  bighaPerAcre = signal<number>(1.6);
+  bighaPerAcre = computed(() => this.userPreferences.preferences().bighaPerAcre || 1.6);
 
   constructor() {
-    this.loadSavedFields();
-    const savedRatio = localStorage.getItem('harvester_bigha_ratio');
-    if (savedRatio) {
-      const parsed = parseFloat(savedRatio);
-      if (!isNaN(parsed) && parsed > 0) {
-        this.bighaPerAcre.set(parsed);
+    observeAuthState(this.auth).subscribe((user) => {
+      if (user) {
+        this.loadSavedFields(user.uid);
+      } else {
+        this.savedFields.set([]);
       }
-    }
+    });
   }
 
   setBighaRatio(ratio: number): void {
-    this.bighaPerAcre.set(ratio);
-    localStorage.setItem('harvester_bigha_ratio', ratio.toString());
+    if (!Number.isFinite(ratio) || ratio <= 0) return;
+    void this.userPreferences.updatePreferences({ bighaPerAcre: ratio });
   }
 
-  loadSavedFields(): void {
+  async loadSavedFields(uidOverride?: string): Promise<void> {
+    const uid = uidOverride || this.auth.currentUser?.uid;
+    if (!uid) {
+      this.savedFields.set([]);
+      return;
+    }
+
     try {
-      const raw = localStorage.getItem(this.STORAGE_KEY);
-      if (raw) {
-        const list = JSON.parse(raw) as SavedFieldMeasurement[];
+      const userRef = doc(this.firestore, 'users', uid);
+      const snap = await getDoc(userRef);
+      if (snap.exists()) {
+        const list = snap.data()?.['savedFields'];
         this.savedFields.set(Array.isArray(list) ? list : []);
+      } else {
+        this.savedFields.set([]);
       }
     } catch (e) {
-      console.error('Failed to load saved field measurements:', e);
-      this.savedFields.set([]);
+      console.error('Failed to load saved field measurements from Firestore:', e);
+    }
+  }
+
+  private async persistSavedFields(list: SavedFieldMeasurement[]): Promise<void> {
+    const uid = this.auth.currentUser?.uid;
+    if (!uid) return;
+    try {
+      const userRef = doc(this.firestore, 'users', uid);
+      await setDoc(userRef, { savedFields: list.slice(0, 50) }, { merge: true });
+    } catch (e) {
+      console.error('Failed to persist field measurements to Firestore:', e);
     }
   }
 
@@ -70,24 +95,16 @@ export class LandMeasurementService {
       date: new Date().toISOString()
     };
 
-    const updated = [newField, ...this.savedFields()];
+    const updated = [newField, ...this.savedFields()].slice(0, 50);
     this.savedFields.set(updated);
-    try {
-      localStorage.setItem(this.STORAGE_KEY, JSON.stringify(updated));
-    } catch (e) {
-      console.error('Failed to persist field measurement:', e);
-    }
+    void this.persistSavedFields(updated);
     return newField;
   }
 
   deleteField(id: string): void {
     const updated = this.savedFields().filter(f => f.id !== id);
     this.savedFields.set(updated);
-    try {
-      localStorage.setItem(this.STORAGE_KEY, JSON.stringify(updated));
-    } catch (e) {
-      console.error('Failed to update saved fields after deletion:', e);
-    }
+    void this.persistSavedFields(updated);
   }
 
   /**

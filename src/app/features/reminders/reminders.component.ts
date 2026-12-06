@@ -1,4 +1,4 @@
-import { Component, OnInit, signal, computed, effect, ViewEncapsulation } from '@angular/core';
+import { Component, OnInit, signal, computed, effect, inject, ViewEncapsulation } from '@angular/core';
 import { FormBuilder, FormGroup, ReactiveFormsModule, Validators } from '@angular/forms';
 import { ActivatedRoute, Router } from '@angular/router';
 import { MatFormFieldModule } from '@angular/material/form-field';
@@ -21,6 +21,7 @@ import { DateTimePickerDialogComponent, DateTimePickerResult } from '../../share
 import { AppNavigationService } from '../../core/services/app-navigation.service';
 import { SeasonService } from '../../core/services/season.service';
 import { UiPreferencesService } from '../../core/services/ui-preferences.service';
+import { UserPreferencesService } from '../../core/services/user-preferences.service';
 import { ReminderSkeletonComponent } from '../../shared/components/skeleton/reminder-skeleton/reminder-skeleton.component';
 import { FilterDrawerComponent } from '../../shared/components/filter-drawer/filter-drawer.component';
 import { FleetService } from '../../core/services/fleet.service';
@@ -49,6 +50,7 @@ import { ReminderTabFilter } from './reminders.interface';
   encapsulation: ViewEncapsulation.None
 })
 export class RemindersComponent implements OnInit {
+  private userPreferences = inject(UserPreferencesService);
   // Form State
   bookingForm!: FormGroup;
   isFormOpen = signal<boolean>(false);
@@ -298,13 +300,8 @@ export class RemindersComponent implements OnInit {
   }
 
   private getDefaultRate(): number {
-    try {
-      const saved = localStorage.getItem('defaultRatePerAcre');
-      if (saved && !isNaN(Number(saved)) && Number(saved) > 0) {
-        return Number(saved);
-      }
-    } catch {}
-    return 2500;
+    const rate = this.userPreferences.preferences().defaultRatePerAcre;
+    return rate && rate > 0 ? rate : 2500;
   }
 
   private initializeForm(): void {

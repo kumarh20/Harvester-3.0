@@ -14,6 +14,7 @@ import { ThemeService } from './shared/services/theme.service';
 import { FleetService } from './core/services/fleet.service';
 import { RemindersService } from './core/services/reminders.service';
 import { UserService } from './services/user/user-service';
+import { AuthService } from './services/auth/auth-service';
 import { ToastService } from './shared/services/toast.service';
 import { Auth } from '@angular/fire/auth';
 import { observeAuthState } from './core/utils/firebase-auth.utils';
@@ -59,6 +60,7 @@ export class App implements OnInit {
     public fleetService: FleetService,
     private remindersService: RemindersService,
     private userService: UserService,
+    private authService: AuthService,
     private toastService: ToastService,
     private notificationService: NotificationService,
     public translationService: TranslationService,
@@ -103,6 +105,10 @@ export class App implements OnInit {
             .catch(() => {});
           this.router.navigate(['/dashboard']);
         } else {
+          this.authService.clearSensitiveSessionData();
+          this.userService.clearProfile();
+          this.recordsService.clearAllRecords();
+          this.remindersService.clearReminders();
           this.router.navigate(['/auth']);
         }
       });

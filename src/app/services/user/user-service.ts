@@ -11,6 +11,7 @@ import {
   limit,
   serverTimestamp
 } from 'firebase/firestore';
+import { FleetRuntimeStore } from '../../core/services/fleet-runtime.store';
 
 export interface UserProfileData {
   uid?: string;
@@ -22,10 +23,46 @@ export interface UserProfileData {
 
 @Injectable({ providedIn: 'root' })
 export class UserService {
-  // Reactive shared state for current user profile
+  // Reactive shared state for current user profile (in-memory only, sourced from Firestore)
   public userProfile = signal<UserProfileData | null>(null);
 
-  constructor(private firestore: Firestore) {}
+  constructor(
+    private firestore: Firestore,
+    private runtimeStore: FleetRuntimeStore
+  ) {}
+
+  private normalizePhone(raw?: string | null): string {
+    if (!raw) return '';
+    const digits = String(raw).replace(/\D/g, '');
+    return digits.length >= 10 ? digits.slice(-10) : '';
+  }
+
+  private async syncAccountDirectory(uid: string, name: string, phone: string): Promise<void> {
+    const cleanPhone = this.normalizePhone(phone);
+    if (!uid || cleanPhone.length !== 10) return;
+    try {
+      const dirRef = doc(this.firestore, `account_directory/${cleanPhone}`);
+      await setDoc(
+        dirRef,
+        {
+          uid,
+          name: name || 'Operator',
+          exists: true,
+          updatedAt: serverTimestamp()
+        },
+        { merge: true }
+      );
+    } catch {
+      // Non-blocking directory index sync
+    }
+  }
+
+  private syncRuntimeProfile(profile: UserProfileData | null): void {
+    if (!profile) return;
+    if (profile.name) this.runtimeStore.userName.set(profile.name);
+    if (profile.businessName) this.runtimeStore.businessName.set(profile.businessName);
+    if (profile.phone) this.runtimeStore.userPhone.set(this.normalizePhone(profile.phone) || profile.phone);
+  }
 
   async getUser(uid: string): Promise<any> {
     const ref = doc(this.firestore, `users/${uid}`);
@@ -34,53 +71,46 @@ export class UserService {
   }
 
   /**
-   * Load and cache user profile in the reactive signal, supporting cross-auth method linking
+   * Load user profile directly from Firestore into in-memory signal, supporting cross-auth linking
    */
   async loadUserProfile(uid: string, fallbackPhone?: string): Promise<UserProfileData | null> {
     try {
-      // Check local cache first for instant display
-      const localCachedPhoto = localStorage.getItem(`user_photo_${uid}`) || (fallbackPhone ? localStorage.getItem(`user_photo_phone_${fallbackPhone}`) : null);
-      const localCachedName = localStorage.getItem(`user_name_${uid}`) || (fallbackPhone ? localStorage.getItem(`user_name_phone_${fallbackPhone}`) : null);
-
       let data = await this.getUser(uid);
 
       // If document not found for this specific UID, look up by phone
-      const cleanPhone = (fallbackPhone || (uid.startsWith('phone_') ? uid.replace('phone_', '') : '')).replace(/\D/g, '').slice(-10);
+      const cleanPhone = this.normalizePhone(
+        fallbackPhone || (uid.startsWith('phone_') ? uid.replace('phone_', '') : '')
+      );
       if (!data && cleanPhone.length === 10) {
-        // Try direct phone doc ID
         const phoneDocId = `phone_${cleanPhone}`;
         if (phoneDocId !== uid) {
-          data = await this.getUser(phoneDocId);
+          try {
+            data = await this.getUser(phoneDocId);
+          } catch {}
         }
-        // Try querying users collection where phone == cleanPhone
         if (!data) {
-          const userSnap = await this.getUserByPhone(cleanPhone);
-          if (userSnap?.uid) {
-            data = await this.getUser(userSnap.uid);
-          }
+          try {
+            const userSnap = await this.getUserByPhone(cleanPhone);
+            if (userSnap?.uid) {
+              data = await this.getUser(userSnap.uid);
+            }
+          } catch {}
         }
       }
 
       if (data) {
-        const localCachedBusiness = localStorage.getItem(`user_business_name_${uid}`) || '';
         const profile: UserProfileData = {
           uid,
-          name: data.name || localCachedName || 'Operator',
+          name: data.name || 'Operator',
           phone: data.phone || cleanPhone || '',
-          businessName: data.businessName || localCachedBusiness || '',
-          photoURL: data.photoURL || localCachedPhoto || ''
+          businessName: data.businessName || '',
+          photoURL: data.photoURL || ''
         };
 
-        if (profile.name) {
-          localStorage.setItem(`user_name_${uid}`, profile.name);
-        }
-        if (profile.businessName) {
-          localStorage.setItem(`user_business_name_${uid}`, profile.businessName);
-        }
-
         this.userProfile.set(profile);
+        this.syncRuntimeProfile(profile);
 
-        // Ensure this user's primary doc is synchronized if it didn't exist
+        // Ensure this user's primary doc is synchronized if needed
         try {
           const mainRef = doc(this.firestore, `users/${uid}`);
           await setDoc(mainRef, {
@@ -94,16 +124,11 @@ export class UserService {
           // Ignore sync write error
         }
 
+        if (profile.phone) {
+          await this.syncAccountDirectory(uid, profile.name, profile.phone);
+        }
+
         return profile;
-      } else if (localCachedName || localCachedPhoto) {
-        const fallback: UserProfileData = {
-          uid,
-          name: localCachedName || 'Operator',
-          phone: cleanPhone || '',
-          photoURL: localCachedPhoto || ''
-        };
-        this.userProfile.set(fallback);
-        return fallback;
       }
     } catch (err) {
       console.warn('Could not load user profile from firestore:', err);
@@ -122,31 +147,29 @@ export class UserService {
   }
 
   async createUser(uid: string, name: string, phone: string, extra?: { businessName?: string; photoURL?: string }) {
+    const cleanPhone = this.normalizePhone(phone) || phone;
     const ref = doc(this.firestore, `users/${uid}`);
     await setDoc(ref, {
       uid,
       name,
-      phone,
+      phone: cleanPhone,
       ...(extra?.businessName ? { businessName: extra.businessName } : {}),
       ...(extra?.photoURL ? { photoURL: extra.photoURL } : {}),
       createdAt: serverTimestamp(),
       lastLoginAt: serverTimestamp()
-    });
+    }, { merge: true });
 
-    if (extra?.businessName) {
-      localStorage.setItem(`user_business_name_${uid}`, extra.businessName);
-    }
-    if (name) {
-      localStorage.setItem(`user_name_${uid}`, name);
-    }
+    await this.syncAccountDirectory(uid, name, cleanPhone);
 
-    this.userProfile.set({
+    const profile: UserProfileData = {
       uid,
       name,
-      phone,
+      phone: cleanPhone,
       businessName: extra?.businessName || '',
       photoURL: extra?.photoURL || ''
-    });
+    };
+    this.userProfile.set(profile);
+    this.syncRuntimeProfile(profile);
   }
 
   async updateLastLogin(uid: string) {
@@ -157,32 +180,38 @@ export class UserService {
   }
 
   async updateUserProfile(uid: string, name: string, phone: string, extra?: { businessName?: string; photoURL?: string }) {
+    const cleanPhone = this.normalizePhone(phone) || phone;
     const ref = doc(this.firestore, `users/${uid}`);
     const updateData: any = {
       name,
-      phone,
+      phone: cleanPhone,
       updatedAt: serverTimestamp()
     };
     if (extra?.businessName !== undefined) {
       updateData.businessName = extra.businessName;
-      localStorage.setItem(`user_business_name_${uid}`, extra.businessName);
     }
     if (extra?.photoURL !== undefined) {
       updateData.photoURL = extra.photoURL;
     }
-    localStorage.setItem(`user_name_${uid}`, name);
 
     await setDoc(ref, updateData, { merge: true });
+    await this.syncAccountDirectory(uid, name, cleanPhone);
 
     const current = this.userProfile();
-    this.userProfile.set({
+    const updatedProfile: UserProfileData = {
       ...current,
       uid,
       name,
-      phone,
+      phone: cleanPhone,
       businessName: extra?.businessName !== undefined ? extra.businessName : current?.businessName,
       photoURL: extra?.photoURL !== undefined ? extra.photoURL : current?.photoURL
-    });
+    };
+    this.userProfile.set(updatedProfile);
+    this.syncRuntimeProfile(updatedProfile);
+  }
+
+  clearProfile(): void {
+    this.userProfile.set(null);
   }
 
   /**

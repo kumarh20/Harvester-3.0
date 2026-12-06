@@ -25,6 +25,7 @@ import { HarvesterDialogComponent, HarvesterDialogData } from '../../shared/comp
 import { ProfileDialogComponent, ProfileDialogData } from '../../shared/components/profile-dialog/profile-dialog.component';
 import { AppNavigationService } from '../../core/services/app-navigation.service';
 import { FleetService, AccountLookupResult } from '../../core/services/fleet.service';
+import { UserPreferencesService } from '../../core/services/user-preferences.service';
 
 @Component({
   selector: 'app-settings',
@@ -87,7 +88,7 @@ export class SettingsComponent implements OnInit, OnDestroy {
   language = computed(() => this.languageService.getCurrentLanguage());
 
   // Notifications preference signal
-  notificationsEnabled = signal(true);
+  notificationsEnabled = computed(() => this.userPreferencesService.preferences().notificationsEnabled);
 
   // Bottom navigation labels visibility signal (default: hidden/false)
   showNavLabels = computed(() => this.uiPreferencesService.showNavLabels());
@@ -96,13 +97,13 @@ export class SettingsComponent implements OnInit, OnDestroy {
   defaultRecordFilter = computed(() => this.uiPreferencesService.defaultRecordFilter());
 
   // Preferred land measurement unit
-  preferredUnit = signal<'acre' | 'bigha' | 'hectare'>('acre');
+  preferredUnit = computed(() => this.userPreferencesService.preferences().preferredUnit);
 
   // Currency format signal
-  currencyFormat = signal('hi-IN'); // hi-IN for Indian Rupee, etc.
+  currencyFormat = computed(() => this.userPreferencesService.preferences().currencyFormat);
 
   // Default Cutting Rate
-  defaultRate = signal<number>(2500);
+  defaultRate = computed(() => this.userPreferencesService.preferences().defaultRatePerAcre);
   defaultRateInput = signal<number>(2500);
 
   // Derived rates for quick farmer reference
@@ -143,9 +144,12 @@ export class SettingsComponent implements OnInit, OnDestroy {
     private uiPreferencesService: UiPreferencesService,
     public seasonService: SeasonService,
     public appNavigationService: AppNavigationService,
-    public fleetService: FleetService
+    public fleetService: FleetService,
+    private userPreferencesService: UserPreferencesService
   ) {
-    this.loadSettings();
+    effect(() => {
+      this.defaultRateInput.set(this.userPreferencesService.preferences().defaultRatePerAcre);
+    });
 
     // Auto toggle body class for bottom nav suppression & iOS stacking fixes
     effect(() => {
@@ -318,26 +322,7 @@ export class SettingsComponent implements OnInit, OnDestroy {
   }
 
   /**
-   * Load settings from localStorage
-   */
-  private loadSettings(): void {
-    const notifications = localStorage.getItem('notifications');
-    this.notificationsEnabled.set(notifications !== 'false');
-
-    const currency = localStorage.getItem('currency') || 'hi-IN';
-    this.currencyFormat.set(currency);
-
-    const savedUnit = (localStorage.getItem('preferredLandUnit') as any) || 'acre';
-    this.preferredUnit.set(savedUnit);
-
-    const savedRate = localStorage.getItem('defaultRatePerAcre');
-    const rateVal = savedRate && !isNaN(Number(savedRate)) && Number(savedRate) > 0 ? Number(savedRate) : 2500;
-    this.defaultRate.set(rateVal);
-    this.defaultRateInput.set(rateVal);
-  }
-
-  /**
-   * Save default cutting rate
+   * Save default cutting rate in Firestore preferences
    */
   saveDefaultRate(val?: number): void {
     const rate = val !== undefined ? val : Number(this.defaultRateInput());
@@ -345,9 +330,8 @@ export class SettingsComponent implements OnInit, OnDestroy {
       this.toastService.error('Please enter a valid rate greater than 0');
       return;
     }
-    this.defaultRate.set(rate);
     this.defaultRateInput.set(rate);
-    localStorage.setItem('defaultRatePerAcre', String(rate));
+    void this.userPreferencesService.updatePreferences({ defaultRatePerAcre: rate });
     this.toastService.success(`Default rate updated to ₹${rate.toLocaleString('en-IN')}/Acre`);
   }
 
@@ -369,11 +353,10 @@ export class SettingsComponent implements OnInit, OnDestroy {
   }
 
   /**
-   * Set preferred unit
+   * Set preferred unit in Firestore preferences
    */
   setPreferredUnit(unit: 'acre' | 'bigha' | 'hectare'): void {
-    this.preferredUnit.set(unit);
-    localStorage.setItem('preferredLandUnit', unit);
+    void this.userPreferencesService.updatePreferences({ preferredUnit: unit });
     const unitLabel = unit === 'acre' ? 'Acre (एकड़)' : unit === 'bigha' ? 'Bigha (बीघा)' : 'Hectare (हेक्टेयर)';
     this.toastService.success(`Default unit set to ${unitLabel}`);
   }
@@ -404,8 +387,7 @@ export class SettingsComponent implements OnInit, OnDestroy {
    * Toggle notifications and request system permission if enabled
    */
   async onNotificationsToggle(value: boolean): Promise<void> {
-    this.notificationsEnabled.set(value);
-    localStorage.setItem('notifications', value ? 'true' : 'false');
+    await this.userPreferencesService.updatePreferences({ notificationsEnabled: value });
     if (value) {
       await this.notificationService.requestPermission();
     } else {
@@ -452,11 +434,10 @@ export class SettingsComponent implements OnInit, OnDestroy {
   }
 
   /**
-   * Change currency format
+   * Change currency format in Firestore preferences
    */
   onCurrencyChange(format: string): void {
-    this.currencyFormat.set(format);
-    localStorage.setItem('currency', format);
+    void this.userPreferencesService.updatePreferences({ currencyFormat: format });
   }
 
   /**
@@ -577,7 +558,6 @@ export class SettingsComponent implements OnInit, OnDestroy {
       'warning'
     ).subscribe(confirmed => {
       if (confirmed) {
-        localStorage.removeItem('harvester_records');
         this.recordsService.clearAllRecords();
         this.dialogService.alert(
           this.translationService.get('messages.dataCleared'),
@@ -589,7 +569,7 @@ export class SettingsComponent implements OnInit, OnDestroy {
   }
 
   /**
-   * Reset settings to default
+   * Reset settings to default in Firestore
    */
   resetSettings(): void {
     const confirmMessage = this.translationService.get('messages.resetConfirm');
@@ -600,16 +580,9 @@ export class SettingsComponent implements OnInit, OnDestroy {
       this.translationService.get('settings.resetButton'),
       this.translationService.get('common.cancel'),
       'warning'
-    ).subscribe(confirmed => {
+    ).subscribe(async (confirmed) => {
       if (confirmed) {
-        localStorage.removeItem('theme');
-        localStorage.removeItem('language');
-        localStorage.removeItem('notifications');
-        localStorage.removeItem('currency');
-        localStorage.removeItem('defaultRatePerAcre');
-        localStorage.removeItem('preferredLandUnit');
-        this.loadSettings();
-        document.documentElement.setAttribute('data-theme', 'light');
+        await this.userPreferencesService.resetAllSettingsToDefaults();
         this.dialogService.alert(
           this.translationService.get('messages.settingsReset'),
           this.translationService.get('common.save'),

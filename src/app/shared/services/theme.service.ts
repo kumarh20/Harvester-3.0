@@ -1,4 +1,5 @@
-import { Injectable, signal, computed } from '@angular/core';
+import { Injectable, computed, effect, inject } from '@angular/core';
+import { UserPreferencesService } from '../../core/services/user-preferences.service';
 
 export type ThemeMode = 'light' | 'dark';
 
@@ -6,50 +7,38 @@ export type ThemeMode = 'light' | 'dark';
   providedIn: 'root'
 })
 export class ThemeService {
-  private readonly STORAGE_KEY = 'theme';
-  private readonly DEFAULT_THEME: ThemeMode = 'light';
+  private userPreferences = inject(UserPreferencesService);
+  private initialized = false;
 
-  // Current theme signal
-  private darkModeSignal = signal<boolean>(false);
-
-  // Public readonly accessors
-  public readonly isDarkMode = this.darkModeSignal.asReadonly();
-  public readonly currentTheme = computed<ThemeMode>(() => this.darkModeSignal() ? 'dark' : 'light');
+  // Public readonly accessors synced from Firestore-backed UserPreferencesService
+  public readonly currentTheme = computed<ThemeMode>(
+    () => this.userPreferences.preferences().theme
+  );
+  public readonly isDarkMode = computed<boolean>(() => this.currentTheme() === 'dark');
 
   constructor() {
-    this.initializeTheme();
-  }
-
-  /**
-   * Initialize theme from localStorage or system preference
-   */
-  private initializeTheme(): void {
-    if (typeof window === 'undefined') return;
-
-    const stored = localStorage.getItem(this.STORAGE_KEY);
-    const isDark = stored === 'dark';
-    
-    this.darkModeSignal.set(isDark);
-    this.applyTheme(isDark, false);
+    effect(() => {
+      const isDark = this.currentTheme() === 'dark';
+      this.applyTheme(isDark, this.initialized);
+      this.initialized = true;
+    });
   }
 
   /**
    * Toggle between Daylight (Light) and Dark Mode with smooth animation
    */
   public toggleTheme(): void {
-    this.setDarkMode(!this.darkModeSignal());
+    this.setDarkMode(!this.isDarkMode());
   }
 
   /**
-   * Set theme explicitly
+   * Set theme explicitly and persist to Firestore preferences
    */
   public setDarkMode(isDark: boolean): void {
-    if (this.darkModeSignal() === isDark) return;
-
-    this.darkModeSignal.set(isDark);
     const theme: ThemeMode = isDark ? 'dark' : 'light';
-    localStorage.setItem(this.STORAGE_KEY, theme);
+    if (this.currentTheme() === theme) return;
     this.applyTheme(isDark, true);
+    void this.userPreferences.updatePreferences({ theme });
   }
 
   /**
@@ -60,7 +49,7 @@ export class ThemeService {
 
     const root = document.documentElement;
 
-    if (animate) {
+    if (animate && typeof window !== 'undefined') {
       root.classList.add('theme-transitioning');
       window.setTimeout(() => {
         root.classList.remove('theme-transitioning');

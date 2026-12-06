@@ -13,8 +13,7 @@ import {
 import { Auth } from '@angular/fire/auth';
 import { Season, getSeasonDisplayLabel } from '../models/season.model';
 import { observeAuthState } from '../utils/firebase-auth.utils';
-
-const SEASONS_CACHE_KEY = 'harvester_seasons_cache';
+import { FleetRuntimeStore } from './fleet-runtime.store';
 
 export const DEFAULT_INITIAL_SEASONS: Season[] = [
   {
@@ -39,7 +38,7 @@ export const DEFAULT_INITIAL_SEASONS: Season[] = [
   providedIn: 'root'
 })
 export class SeasonService {
-  private seasonsSignal = signal<Season[]>([]);
+  private seasonsSignal = signal<Season[]>([...DEFAULT_INITIAL_SEASONS]);
   public seasons = computed(() => this.seasonsSignal());
 
   public defaultSeason = computed(() => {
@@ -53,14 +52,17 @@ export class SeasonService {
 
   constructor(
     private firestore: Firestore,
-    private auth: Auth
+    private auth: Auth,
+    private runtimeStore: FleetRuntimeStore
   ) {
-    this.loadCachedSeasons();
-
-    // Automatically load user's seasons as soon as auth state is confirmed
+    // Automatically load user's seasons when signed in, and reset to defaults on sign-out
     observeAuthState(this.auth).subscribe((user) => {
       if (user) {
         this.loadSeasons();
+      } else {
+        this.collaboratorReadOnlySignal.set(false);
+        this.activeFleetOwnerUidSignal.set(null);
+        this.seasonsSignal.set([...DEFAULT_INITIAL_SEASONS]);
       }
     });
   }
@@ -71,64 +73,17 @@ export class SeasonService {
   }
 
   private isCollaboratorRole(): boolean {
-    if (this.collaboratorReadOnlySignal()) return true;
-    const uid = this.auth.currentUser?.uid;
-    if (uid && typeof localStorage !== 'undefined') {
-      const cachedRole = localStorage.getItem(`harvester_role_${uid}`);
-      if (cachedRole === 'collaborator') return true;
-    }
-    return false;
+    return this.collaboratorReadOnlySignal() || this.runtimeStore.role() === 'collaborator';
   }
 
   private getCachedFleetOwnerUid(): string | null {
     if (this.collaboratorReadOnlySignal() && this.activeFleetOwnerUidSignal()) {
       return this.activeFleetOwnerUidSignal();
     }
-    const uid = this.auth.currentUser?.uid;
-    if (!uid || typeof localStorage === 'undefined') return null;
-    try {
-      if (localStorage.getItem(`harvester_role_${uid}`) === 'collaborator') {
-        const raw = localStorage.getItem(`harvester_fleet_${uid}`);
-        if (raw) {
-          const parsed = JSON.parse(raw);
-          return parsed?.ownerUid || parsed?.id || null;
-        }
-      }
-    } catch {}
+    if (this.runtimeStore.role() === 'collaborator') {
+      return this.runtimeStore.ownerUid() || this.runtimeStore.activeFleet()?.ownerUid || null;
+    }
     return null;
-  }
-
-  private getCacheKey(targetUid?: string | null): string {
-    return targetUid ? `${SEASONS_CACHE_KEY}_${targetUid}` : SEASONS_CACHE_KEY;
-  }
-
-  private loadCachedSeasons(): void {
-    try {
-      const cached = localStorage.getItem(SEASONS_CACHE_KEY);
-      if (cached) {
-        const parsed = JSON.parse(cached);
-        if (Array.isArray(parsed) && parsed.length > 0) {
-          this.seasonsSignal.set(parsed);
-          return;
-        }
-      }
-    } catch {
-      // Ignore JSON parse error
-    }
-    // Default fallback so seasons are always immediately accessible
-    this.seasonsSignal.set(DEFAULT_INITIAL_SEASONS);
-  }
-
-  private saveCache(seasons: Season[], targetUid?: string | null): void {
-    try {
-      const serialized = JSON.stringify(seasons);
-      localStorage.setItem(SEASONS_CACHE_KEY, serialized);
-      if (targetUid) {
-        localStorage.setItem(this.getCacheKey(targetUid), serialized);
-      }
-    } catch {
-      // Ignore cache storage error
-    }
   }
 
   /**
@@ -157,7 +112,6 @@ export class SeasonService {
     }
 
     this.seasonsSignal.set(normalized);
-    this.saveCache(normalized, ownerUid);
   }
 
   /**
@@ -200,21 +154,6 @@ export class SeasonService {
       }
 
       const effectiveUid = isCollaborator && targetOwnerUid ? targetOwnerUid : uid;
-
-      // Seed from target-scoped cache first (never mix collaborator's old cache into owner's seasons)
-      try {
-        const scopedCache = effectiveUid ? localStorage.getItem(this.getCacheKey(effectiveUid)) : null;
-        const fallbackCache = !isCollaborator ? localStorage.getItem(SEASONS_CACHE_KEY) : null;
-        const rawCache = scopedCache || fallbackCache;
-        if (rawCache) {
-          const parsed = JSON.parse(rawCache);
-          if (Array.isArray(parsed)) {
-            parsed.forEach((s: Season) => {
-              if (s && s.id) seasonsMap.set(s.id, s);
-            });
-          }
-        }
-      } catch {}
 
       if (effectiveUid) {
         // 1. Primary Source: target owner's users/{effectiveUid} document
@@ -323,10 +262,9 @@ export class SeasonService {
       }
 
       this.seasonsSignal.set(list);
-      this.saveCache(list, effectiveUid);
       return list;
     } catch (err) {
-      console.warn('Error in loadSeasons, keeping local cache:', err);
+      console.warn('Error in loadSeasons, keeping in-memory defaults:', err);
       return this.seasonsSignal();
     } finally {
       this.isLoading.set(false);
@@ -389,9 +327,8 @@ export class SeasonService {
 
     const activeDefaultId = updatedList.find(s => s.isDefault)?.id || '';
 
-    // Update local state and cache immediately (optimistic UI)
+    // Update local in-memory signal immediately (optimistic UI)
     this.seasonsSignal.set(updatedList);
-    this.saveCache(updatedList, uid);
 
     // 1. Primary Cloud Persistence: Save into users/{uid} and fleet_groups/{uid} documents
     if (uid) {
@@ -451,7 +388,6 @@ export class SeasonService {
     const activeDefaultId = updatedList.find(s => s.isDefault)?.id || '';
 
     this.seasonsSignal.set(updatedList);
-    this.saveCache(updatedList, uid);
 
     // 1. Primary Cloud Persistence: users/{uid} + fleet_groups/{uid}
     if (uid) {
@@ -497,7 +433,6 @@ export class SeasonService {
     }));
 
     this.seasonsSignal.set(updatedList);
-    this.saveCache(updatedList, uid);
 
     // 1. Primary Cloud Persistence: users/{uid} + fleet_groups/{uid}
     if (uid) {
@@ -544,7 +479,6 @@ export class SeasonService {
     const activeDefaultId = filtered.find(s => s.isDefault)?.id || '';
 
     this.seasonsSignal.set(filtered);
-    this.saveCache(filtered, uid);
 
     // 1. Primary Cloud Persistence: users/{uid} + fleet_groups/{uid}
     if (uid) {

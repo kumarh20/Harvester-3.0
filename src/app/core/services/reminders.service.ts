@@ -37,17 +37,7 @@ export class RemindersService {
   private loadPromise: Promise<void> | null = null;
 
   constructor(private firestoreService: FirestoreService) {
-    this.initFromCache();
     this.loadReminders();
-  }
-
-  private initFromCache(): void {
-    // Purge any legacy unencrypted reminders cache from localStorage
-    try {
-      if (typeof localStorage !== 'undefined') {
-        localStorage.removeItem('harvester_reminders_cache');
-      }
-    } catch {}
   }
 
   /**
@@ -74,6 +64,11 @@ export class RemindersService {
 
   refreshReminders(): void {
     this.loadReminders();
+  }
+
+  clearReminders(): void {
+    this.remindersSignal.set([]);
+    this.loadPromise = null;
   }
 
   async addReminder(data: Omit<Reminder, 'id' | 'status'> & { status?: 'pending' | 'completed' | 'cancelled' }): Promise<any> {

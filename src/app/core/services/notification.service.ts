@@ -1,10 +1,15 @@
 import { Injectable, inject, signal, computed, NgZone } from '@angular/core';
 import { Router } from '@angular/router';
+import { Auth } from '@angular/fire/auth';
+import { Firestore } from '@angular/fire/firestore';
+import { doc, getDoc, setDoc } from 'firebase/firestore';
 import { RecordsService, Record } from './records.service';
 import { RemindersService, Reminder } from './reminders.service';
 import { TranslationService } from '../../shared/services/translation.service';
 import { ToastService } from '../../shared/services/toast.service';
 import { AppNotification } from '../models/notification.model';
+import { UserPreferencesService } from './user-preferences.service';
+import { observeAuthState } from '../utils/firebase-auth.utils';
 import { Capacitor } from '@capacitor/core';
 import { LocalNotifications } from '@capacitor/local-notifications';
 
@@ -22,7 +27,11 @@ export interface TodayCuttingSummary {
   hasCuttingsToday: boolean;
 }
 
-const NOTIFICATIONS_STORAGE_KEY = 'harvester_app_notifications_list_v1';
+interface CloudNotificationState {
+  lastSettlementNotifDate?: string;
+  lastCuttingRemindSlot?: string;
+  lastNightCuttingCheckDate?: string;
+}
 
 @Injectable({
   providedIn: 'root'
@@ -34,6 +43,9 @@ export class NotificationService {
   private toastService = inject(ToastService);
   private router = inject(Router);
   private ngZone = inject(NgZone);
+  private auth = inject(Auth);
+  private firestore = inject(Firestore);
+  private userPreferences = inject(UserPreferencesService);
 
   public permissionGranted = signal<boolean>(false);
   public dueTodayCount = signal<number>(0);
@@ -44,42 +56,60 @@ export class NotificationService {
   public todayCuttingsSummary = signal<TodayCuttingSummary | null>(null);
   public showDayEndPrompt = signal<boolean>(false);
 
-  // Persistent Notification Center Store
+  // Persistent Notification Center Store (Firestore-backed, in-memory signal)
   public notifications = signal<AppNotification[]>([]);
   public unreadCount = computed(() => this.notifications().filter(n => !n.isRead).length);
 
+  private notificationState: CloudNotificationState = {};
+
   constructor() {
-    this.loadNotificationsFromStorage();
     this.checkPermissionStatus();
     this.initNotificationListeners();
+    observeAuthState(this.auth).subscribe((user) => {
+      if (user) {
+        void this.loadNotificationsFromFirestore(user.uid);
+      } else {
+        this.notifications.set([]);
+        this.notificationState = {};
+      }
+    });
   }
 
-  /**
-   * Load stored notifications from localStorage
-   */
-  private loadNotificationsFromStorage(): void {
+  private async loadNotificationsFromFirestore(uid: string): Promise<void> {
     try {
-      const stored = localStorage.getItem(NOTIFICATIONS_STORAGE_KEY);
-      if (stored) {
-        const parsed = JSON.parse(stored);
-        if (Array.isArray(parsed)) {
-          this.notifications.set(parsed);
+      const userRef = doc(this.firestore, 'users', uid);
+      const snap = await getDoc(userRef);
+      if (snap.exists()) {
+        const data = snap.data();
+        const storedList = data?.['notifications'];
+        if (Array.isArray(storedList)) {
+          this.notifications.set(storedList.slice(0, 30));
+        }
+        const state = data?.['notificationState'];
+        if (state && typeof state === 'object') {
+          this.notificationState = state as CloudNotificationState;
         }
       }
     } catch (e) {
-      console.warn('Could not load notifications from storage:', e);
+      console.warn('Could not load notifications from Firestore:', e);
     }
   }
 
-  /**
-   * Persist notifications to storage
-   */
-  private saveNotificationsToStorage(): void {
-    try {
-      localStorage.setItem(NOTIFICATIONS_STORAGE_KEY, JSON.stringify(this.notifications()));
-    } catch (e) {
-      console.warn('Could not save notifications to storage:', e);
-    }
+  private saveNotificationsToFirestore(): void {
+    const uid = this.auth.currentUser?.uid;
+    if (!uid) return;
+    const bounded = this.notifications().slice(0, 30);
+    const userRef = doc(this.firestore, 'users', uid);
+    void setDoc(
+      userRef,
+      {
+        notifications: bounded,
+        notificationState: this.notificationState
+      },
+      { merge: true }
+    ).catch((e) => {
+      console.warn('Could not save notifications to Firestore:', e);
+    });
   }
 
   /**
@@ -93,9 +123,9 @@ export class NotificationService {
       isRead: false
     };
 
-    // Keep max 100 recent notifications
-    this.notifications.update(list => [newNotif, ...list].slice(0, 100));
-    this.saveNotificationsToStorage();
+    // Keep max 30 recent notifications
+    this.notifications.update(list => [newNotif, ...list].slice(0, 30));
+    this.saveNotificationsToFirestore();
     return newNotif;
   }
 
@@ -106,7 +136,7 @@ export class NotificationService {
     this.notifications.update(list =>
       list.map(n => n.id === id ? { ...n, isRead: true } : n)
     );
-    this.saveNotificationsToStorage();
+    this.saveNotificationsToFirestore();
   }
 
   /**
@@ -116,7 +146,7 @@ export class NotificationService {
     this.notifications.update(list =>
       list.map(n => ({ ...n, isRead: true }))
     );
-    this.saveNotificationsToStorage();
+    this.saveNotificationsToFirestore();
   }
 
   /**
@@ -124,7 +154,7 @@ export class NotificationService {
    */
   public deleteNotification(id: string): void {
     this.notifications.update(list => list.filter(n => n.id !== id));
-    this.saveNotificationsToStorage();
+    this.saveNotificationsToFirestore();
   }
 
   /**
@@ -132,7 +162,7 @@ export class NotificationService {
    */
   public clearAllNotifications(): void {
     this.notifications.set([]);
-    this.saveNotificationsToStorage();
+    this.saveNotificationsToFirestore();
   }
 
   /**
@@ -326,7 +356,7 @@ export class NotificationService {
    * @param force - If true, bypasses once-per-day cooldown check
    */
   async triggerSettlementNotification(force: boolean = false): Promise<boolean> {
-    const isNotificationsEnabled = localStorage.getItem('notifications') !== 'false';
+    const isNotificationsEnabled = this.userPreferences.preferences().notificationsEnabled;
     if (!isNotificationsEnabled) {
       return false;
     }
@@ -338,8 +368,7 @@ export class NotificationService {
 
     const today = new Date();
     const todayKey = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}`;
-    const storageKey = 'last_settlement_notif_date';
-    const lastNotified = localStorage.getItem(storageKey);
+    const lastNotified = this.notificationState.lastSettlementNotifDate;
 
     // If already notified today and not forced, skip
     if (!force && lastNotified === todayKey) {
@@ -461,8 +490,9 @@ export class NotificationService {
       console.warn('System notification dispatch failed, falling back to in-app toast:', err);
     }
 
-    // Record today as notified
-    localStorage.setItem(storageKey, todayKey);
+    // Record today as notified in cloud state
+    this.notificationState.lastSettlementNotifDate = todayKey;
+    this.saveNotificationsToFirestore();
 
     // Also display in-app high-visibility reminder toast for immediate feedback
     this.toastService.warning(body);
@@ -591,7 +621,7 @@ export class NotificationService {
    * Clicking navigates directly to the Reminders page.
    */
   async triggerDailyCuttingReminders(force: boolean = false): Promise<boolean> {
-    const isNotificationsEnabled = localStorage.getItem('notifications') !== 'false';
+    const isNotificationsEnabled = this.userPreferences.preferences().notificationsEnabled;
     if (!isNotificationsEnabled) return false;
 
     const summary = this.evaluateTodayCuttings();
@@ -606,8 +636,8 @@ export class NotificationService {
     }
 
     const slotId = slot?.slotId || 1;
-    const storageKey = `last_cutting_remind_slot_${todayKey}_${slotId}`;
-    const alreadySentForSlot = localStorage.getItem(storageKey);
+    const slotToken = `${todayKey}_${slotId}`;
+    const alreadySentForSlot = this.notificationState.lastCuttingRemindSlot === slotToken;
 
     if (!force && alreadySentForSlot) {
       return false;
@@ -680,7 +710,8 @@ export class NotificationService {
       console.warn('Cutting reminder notification error:', err);
     }
 
-    localStorage.setItem(storageKey, 'true');
+    this.notificationState.lastCuttingRemindSlot = slotToken;
+    this.saveNotificationsToFirestore();
     this.toastService.info(body);
     return true;
   }
@@ -697,7 +728,7 @@ export class NotificationService {
    * Prompts user whether scheduled fields have been cut and offers moving them to records
    */
   async triggerDayEndCuttingCheck(force: boolean = false): Promise<boolean> {
-    const isNotificationsEnabled = localStorage.getItem('notifications') !== 'false';
+    const isNotificationsEnabled = this.userPreferences.preferences().notificationsEnabled;
     if (!isNotificationsEnabled) return false;
 
     const summary = this.evaluateTodayCuttings();
@@ -705,8 +736,7 @@ export class NotificationService {
 
     const today = new Date();
     const todayKey = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}`;
-    const storageKey = 'last_night_cutting_check_date';
-    const lastNotified = localStorage.getItem(storageKey);
+    const lastNotified = this.notificationState.lastNightCuttingCheckDate;
 
     if (!force && lastNotified === todayKey) {
       return false;
@@ -767,7 +797,8 @@ export class NotificationService {
       console.warn('Night cutting check notification error:', err);
     }
 
-    localStorage.setItem(storageKey, todayKey);
+    this.notificationState.lastNightCuttingCheckDate = todayKey;
+    this.saveNotificationsToFirestore();
     return true;
   }
 

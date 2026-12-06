@@ -14,13 +14,15 @@ function safeLazy<T>(loader: () => Promise<T>): () => Promise<T> {
       if (/Failed to fetch dynamically imported module|Importing a module script failed|Loading chunk/i.test(msg)) {
         await new Promise((resolve) => setTimeout(resolve, 350));
         return loader().catch(() => {
-          const key = 'chunk_reload_ts';
-          const last = sessionStorage.getItem(key);
-          const now = Date.now();
-          if (!last || now - parseInt(last, 10) > 8000) {
-            sessionStorage.setItem(key, String(now));
-            window.location.reload();
-          }
+          try {
+            const state = (window.history.state && typeof window.history.state === 'object') ? window.history.state : {};
+            const last = Number(state.chunkReloadTs || 0);
+            const now = Date.now();
+            if (!last || now - last > 8000) {
+              window.history.replaceState({ ...state, chunkReloadTs: now }, '');
+              window.location.reload();
+            }
+          } catch {}
           throw error;
         });
       }

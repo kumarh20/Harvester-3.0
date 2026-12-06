@@ -13,13 +13,15 @@ import {
   where
 } from 'firebase/firestore';
 import { Auth } from '@angular/fire/auth';
+import { FleetRuntimeStore } from '../../core/services/fleet-runtime.store';
 
 @Injectable({ providedIn: 'root' })
 export class FirestoreService {
 
   constructor(
     private firestore: Firestore,
-    private auth: Auth
+    private auth: Auth,
+    private runtimeStore: FleetRuntimeStore
   ) {}
 
   /** Extract clean 10-digit Indian phone number from current user */
@@ -39,35 +41,19 @@ export class FirestoreService {
       const p = user.uid.replace('phone_', '').replace(/\D/g, '').slice(-10);
       if (p.length === 10) return p;
     }
-    return null;
+    return this.runtimeStore.userPhone() || null;
   }
 
-  /** Get active fleet ID for current user */
+  /** Get active fleet ID for current user from in-memory FleetRuntimeStore */
   private getActiveFleetId(): string | null {
     const uid = this.auth.currentUser?.uid;
     if (!uid) return null;
-    try {
-      const cachedRole = localStorage.getItem(`harvester_role_${uid}`);
-      const cachedFleet = localStorage.getItem(`harvester_fleet_${uid}`);
-      if (cachedFleet) {
-        const fleet = JSON.parse(cachedFleet);
-        return fleet?.id || fleet?.ownerUid || (cachedRole === 'owner' ? uid : null);
-      }
-      return cachedRole === 'collaborator' ? null : uid;
-    } catch {
-      return uid;
-    }
+    return this.runtimeStore.getActiveFleetId(uid);
   }
 
-  /** Get user display name for audit trails */
+  /** Get user display name for audit trails from in-memory FleetRuntimeStore */
   private getUserAuditName(): string {
-    const uid = this.auth.currentUser?.uid;
-    if (!uid) return 'Operator';
-    try {
-      return localStorage.getItem(`user_name_${uid}`) || localStorage.getItem('user_name') || 'Operator';
-    } catch {
-      return 'Operator';
-    }
+    return this.runtimeStore.userName() || 'Operator';
   }
 
   // READ: current user's records & entire fleet's records
@@ -78,7 +64,7 @@ export class FirestoreService {
     const ref = collection(this.firestore, 'records');
     const recordsMap = new Map<string, any>();
     const fleetId = this.getActiveFleetId();
-    const role = (localStorage.getItem(`harvester_role_${uid}`) as any) || 'owner';
+    const role = this.runtimeStore.role();
 
     // 1. Query by fleetId if user is in a fleet (fetches all team records)
     if (fleetId) {
@@ -161,7 +147,7 @@ export class FirestoreService {
     if (!uid) throw new Error('User not logged in');
 
     const cleanPhone = this.getCleanPhone();
-    const role = (localStorage.getItem(`harvester_role_${uid}`) as any) || 'owner';
+    const role = this.runtimeStore.role();
     const fleetId = this.getActiveFleetId() || (role === 'owner' ? uid : null);
     const userName = this.getUserAuditName();
 
@@ -220,7 +206,7 @@ export class FirestoreService {
     try {
       const ref = collection(this.firestore, 'reminders');
       const fleetId = this.getActiveFleetId();
-      const role = (localStorage.getItem(`harvester_role_${uid}`) as any) || 'owner';
+      const role = this.runtimeStore.role();
       if (fleetId) {
         try {
           const qFleet = query(ref, where('fleetId', '==', fleetId));
@@ -310,7 +296,7 @@ export class FirestoreService {
 
     const cleanPhone = this.getCleanPhone();
     const reminderId = reminder.id || ('rem_' + Date.now() + '_' + Math.random().toString(36).substring(2, 8));
-    const role = (localStorage.getItem(`harvester_role_${uid}`) as any) || 'owner';
+    const role = this.runtimeStore.role();
     const fleetId = this.getActiveFleetId() || (role === 'owner' ? uid : null);
     const userName = this.getUserAuditName();
 

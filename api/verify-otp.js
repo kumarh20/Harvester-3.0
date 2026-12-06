@@ -18,19 +18,44 @@ function getFirebaseAdmin() {
   return admin;
 }
 
-// Enable CORS for Vercel Serverless Function
-function setCorsHeaders(res) {
-  res.setHeader('Access-Control-Allow-Credentials', 'true');
-  res.setHeader('Access-Control-Allow-Origin', '*');
-  res.setHeader('Access-Control-Allow-Methods', 'GET,OPTIONS,PATCH,DELETE,POST,PUT');
-  res.setHeader(
-    'Access-Control-Allow-Headers',
-    'X-CSRF-Token, X-Requested-With, Accept, Accept-Version, Content-Length, Content-MD5, Content-Type, Date, X-Api-Version, Authorization'
+const ALLOWED_EXACT_ORIGINS = new Set([
+  'https://harvester-tracker-f6cab.web.app',
+  'https://harvester-tracker-f6cab.firebaseapp.com',
+  'https://kumarh20.github.io',
+  'https://harvester-whatsapp-otp-backend.vercel.app',
+  'http://localhost:3000',
+  'http://localhost:4200',
+  'http://localhost',
+  'capacitor://localhost',
+  'https://localhost'
+]);
+
+function isAllowedOrigin(origin) {
+  if (!origin || typeof origin !== 'string') return false;
+  if (ALLOWED_EXACT_ORIGINS.has(origin)) return true;
+  return (
+    /^https:\/\/[a-z0-9-]+\.run\.app$/i.test(origin) ||
+    /^https:\/\/[a-z0-9-]+\.vercel\.app$/i.test(origin) ||
+    /^http:\/\/localhost(:[0-9]+)?$/i.test(origin) ||
+    /^http:\/\/127\.0\.0\.1(:[0-9]+)?$/i.test(origin)
   );
 }
 
+// Strict Origin-Checked CORS & Security Headers
+function setCorsHeaders(req, res) {
+  const origin = req.headers?.origin;
+  res.setHeader('Vary', 'Origin');
+  if (isAllowedOrigin(origin)) {
+    res.setHeader('Access-Control-Allow-Origin', origin);
+  }
+  res.setHeader('Access-Control-Allow-Methods', 'POST,OPTIONS');
+  res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, X-Requested-With');
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('Cache-Control', 'no-store');
+}
+
 module.exports = async function handler(req, res) {
-  setCorsHeaders(res);
+  setCorsHeaders(req, res);
 
   // Handle preflight OPTIONS request
   if (req.method === 'OPTIONS') {
@@ -45,20 +70,26 @@ module.exports = async function handler(req, res) {
   }
 
   try {
-    const { phoneNumber, otp } = req.body || {};
+    const body = req.body && typeof req.body === 'object' ? req.body : {};
+    const { phoneNumber, otp } = body;
 
-    if (!phoneNumber || !otp) {
+    if (
+      typeof phoneNumber !== 'string' ||
+      typeof otp !== 'string' ||
+      phoneNumber.length > 24 ||
+      otp.trim().length > 10
+    ) {
       return res.status(400).json({
         success: false,
         message: 'Phone number and OTP are both required / मोबाइल नंबर और ओटीपी दोनों आवश्यक हैं।'
       });
     }
 
-    // Sanitize phone number (last 10 digits) and OTP (trimmed)
-    const cleanPhone = String(phoneNumber).replace(/\D/g, '').slice(-10);
-    const cleanOtp = String(otp).trim();
+    // Sanitize phone number (last 10 digits) and OTP (digits only)
+    const cleanPhone = phoneNumber.replace(/\D/g, '').slice(-10);
+    const cleanOtp = otp.replace(/\D/g, '');
 
-    if (cleanPhone.length !== 10) {
+    if (cleanPhone.length !== 10 || !/^[6-9]\d{9}$/.test(cleanPhone)) {
       return res.status(400).json({
         success: false,
         message: 'Please provide a valid 10-digit Indian phone number / कृपया मान्य 10 अंकों का मोबाइल नंबर दर्ज करें।'
@@ -110,8 +141,26 @@ module.exports = async function handler(req, res) {
       });
     }
 
-    // 4. Check OTP match
+    // 4. Enforce brute-force lockout & verify OTP match
+    const attempts = Number(data.failedAttempts || 0);
+    if (attempts >= 5) {
+      await docRef.delete().catch(() => {});
+      return res.status(429).json({
+        success: false,
+        message: 'Too many failed OTP attempts. Please request a new OTP / कई बार गलत ओटीपी डालने के कारण सीमा समाप्त। कृपया नया ओटीपी भेजें।'
+      });
+    }
+
     if (String(data.otp).trim() !== cleanOtp) {
+      const nextAttempts = attempts + 1;
+      if (nextAttempts >= 5) {
+        await docRef.delete().catch(() => {});
+        return res.status(429).json({
+          success: false,
+          message: 'Too many failed OTP attempts. Please request a new OTP / कई बार गलत ओटीपी डालने के कारण सीमा समाप्त। कृपया नया ओटीपी भेजें।'
+        });
+      }
+      await docRef.update({ failedAttempts: nextAttempts }).catch(() => {});
       return res.status(400).json({
         success: false,
         message: 'Invalid OTP. Please check the code received on WhatsApp / गलत ओटीपी है। कृपया व्हाट्सएप पर आया सही कोड दर्ज करें।'
@@ -185,9 +234,13 @@ module.exports = async function handler(req, res) {
     }
 
     // 7. Check or create Firestore user profile document
-    const { fullName } = req.body || {};
+    const rawFullName = typeof body.fullName === 'string'
+      ? body.fullName.replace(/[<>]/g, '').trim().slice(0, 80)
+      : '';
+    const fullName = rawFullName || undefined;
     const userDocRef = db.collection('users').doc(targetUid);
     const existingDocSnap = await userDocRef.get();
+    const resolvedName = fullName || existingDocSnap.data()?.name || existingUserData?.name || 'Operator';
 
     if (existingDocSnap.exists) {
       // Existing user: update last login and update name if supplied
@@ -203,12 +256,20 @@ module.exports = async function handler(req, res) {
       // New user or linking doc: create initial profile
       await userDocRef.set({
         uid: targetUid,
-        name: fullName || (existingUserData?.name || 'Operator'),
+        name: resolvedName,
         phone: cleanPhone,
         createdAt: firebaseAdmin.firestore.FieldValue.serverTimestamp(),
         lastLoginAt: firebaseAdmin.firestore.FieldValue.serverTimestamp()
       }, { merge: true });
     }
+
+    // Sync minimal non-PII account directory entry
+    await db.collection('account_directory').doc(cleanPhone).set({
+      uid: targetUid,
+      name: resolvedName,
+      exists: true,
+      updatedAt: firebaseAdmin.firestore.FieldValue.serverTimestamp()
+    }, { merge: true }).catch(() => {});
 
     // 8. Ensure Firebase Auth user exists for this UID
     try {

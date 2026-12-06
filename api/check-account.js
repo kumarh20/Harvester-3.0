@@ -19,39 +19,92 @@ function getFirebaseAdmin() {
   return admin;
 }
 
-function setCorsHeaders(res) {
-  res.setHeader('Access-Control-Allow-Credentials', 'true');
-  res.setHeader('Access-Control-Allow-Origin', '*');
-  res.setHeader('Access-Control-Allow-Methods', 'GET,OPTIONS,POST');
-  res.setHeader(
-    'Access-Control-Allow-Headers',
-    'X-CSRF-Token, X-Requested-With, Accept, Accept-Version, Content-Length, Content-MD5, Content-Type, Date, X-Api-Version, Authorization'
+const ALLOWED_EXACT_ORIGINS = new Set([
+  'https://harvester-tracker-f6cab.web.app',
+  'https://harvester-tracker-f6cab.firebaseapp.com',
+  'https://kumarh20.github.io',
+  'https://harvester-whatsapp-otp-backend.vercel.app',
+  'http://localhost:3000',
+  'http://localhost:4200',
+  'http://localhost',
+  'capacitor://localhost',
+  'https://localhost'
+]);
+
+function isAllowedOrigin(origin) {
+  if (!origin || typeof origin !== 'string') return false;
+  if (ALLOWED_EXACT_ORIGINS.has(origin)) return true;
+  return (
+    /^https:\/\/[a-z0-9-]+\.run\.app$/i.test(origin) ||
+    /^https:\/\/[a-z0-9-]+\.vercel\.app$/i.test(origin) ||
+    /^http:\/\/localhost(:[0-9]+)?$/i.test(origin) ||
+    /^http:\/\/127\.0\.0\.1(:[0-9]+)?$/i.test(origin)
   );
 }
 
+function setCorsHeaders(req, res) {
+  const origin = req.headers?.origin;
+  res.setHeader('Vary', 'Origin');
+  if (isAllowedOrigin(origin)) {
+    res.setHeader('Access-Control-Allow-Origin', origin);
+  }
+  res.setHeader('Access-Control-Allow-Methods', 'POST,OPTIONS');
+  res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, X-Requested-With');
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('Cache-Control', 'no-store');
+}
+
 module.exports = async function handler(req, res) {
-  setCorsHeaders(res);
+  setCorsHeaders(req, res);
 
   if (req.method === 'OPTIONS') {
     return res.status(200).end();
   }
 
-  if (req.method !== 'POST' && req.method !== 'GET') {
+  if (req.method !== 'POST') {
     return res.status(405).json({
       success: false,
-      message: 'Method not allowed. Use POST or GET.'
+      message: 'Method not allowed. Use POST.'
     });
   }
 
   try {
-    const rawPhone =
-      req.method === 'GET'
-        ? req.query?.phoneNumber || req.query?.phone
-        : req.body?.phoneNumber || req.body?.phone;
+    const firebaseAdmin = getFirebaseAdmin();
+    const db = firebaseAdmin.firestore();
 
-    const cleanPhone = String(rawPhone || '').replace(/\D/g, '').slice(-10);
+    // Require valid Firebase ID token to prevent unauthenticated phone enumeration
+    const authHeader = req.headers?.authorization || req.headers?.Authorization;
+    if (!authHeader || typeof authHeader !== 'string' || !authHeader.startsWith('Bearer ')) {
+      return res.status(401).json({
+        success: false,
+        exists: false,
+        message: 'Authentication required to verify account.'
+      });
+    }
 
-    if (cleanPhone.length !== 10 || !/^[6-9]\d{9}$/.test(cleanPhone)) {
+    const idToken = authHeader.slice(7).trim();
+    if (!idToken) {
+      return res.status(401).json({
+        success: false,
+        exists: false,
+        message: 'Authentication token missing.'
+      });
+    }
+
+    try {
+      await firebaseAdmin.auth().verifyIdToken(idToken);
+    } catch {
+      return res.status(401).json({
+        success: false,
+        exists: false,
+        message: 'Invalid or expired authentication token.'
+      });
+    }
+
+    const body = req.body && typeof req.body === 'object' ? req.body : {};
+    const rawPhone = body.phoneNumber || body.phone;
+
+    if (typeof rawPhone !== 'string' || rawPhone.length > 24) {
       return res.status(400).json({
         success: false,
         exists: false,
@@ -59,24 +112,14 @@ module.exports = async function handler(req, res) {
       });
     }
 
-    const firebaseAdmin = getFirebaseAdmin();
-    const db = firebaseAdmin.firestore();
+    const cleanPhone = rawPhone.replace(/\D/g, '').slice(-10);
 
-    // Optional caller auth check if Bearer token is supplied
-    const authHeader = req.headers?.authorization || req.headers?.Authorization;
-    if (authHeader && typeof authHeader === 'string' && authHeader.startsWith('Bearer ')) {
-      const idToken = authHeader.slice(7).trim();
-      if (idToken) {
-        try {
-          await firebaseAdmin.auth().verifyIdToken(idToken);
-        } catch (tokenErr) {
-          return res.status(401).json({
-            success: false,
-            exists: false,
-            message: 'Invalid or expired authentication token.'
-          });
-        }
-      }
+    if (cleanPhone.length !== 10 || !/^[6-9]\d{9}$/.test(cleanPhone)) {
+      return res.status(400).json({
+        success: false,
+        exists: false,
+        message: 'Please provide a valid 10-digit Indian mobile number.'
+      });
     }
 
     let matchedUid = null;

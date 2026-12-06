@@ -1030,12 +1030,8 @@ export class RecordsComponent implements OnInit, OnDestroy {
   getBillCompanyName(bill: Record): string {
     const profileBusName = this.userService.userProfile()?.businessName?.trim();
     if (profileBusName) return profileBusName;
-
-    const uid = this.userService.userProfile()?.uid;
-    if (uid && typeof localStorage !== 'undefined') {
-      const cached = localStorage.getItem(`user_business_name_${uid}`);
-      if (cached?.trim()) return cached.trim();
-    }
+    const fleetBusName = this.fleetService.activeFleet()?.businessName?.trim();
+    if (fleetBusName) return fleetBusName;
 
     return 'Harvester Cutting Services';
   }
@@ -1226,43 +1222,50 @@ export class RecordsComponent implements OnInit, OnDestroy {
 
       const iframeDoc = iframe.contentWindow?.document;
       if (iframeDoc) {
-        const styles = Array.from(document.querySelectorAll('style, link[rel="stylesheet"]'))
-          .map(el => el.outerHTML)
-          .join('\n');
+        iframeDoc.open();
+        iframeDoc.title = `Bill - ${this.selectedBillRecord()?.farmerName || 'Print'}`;
 
-        iframeDoc.write(`
-          <!DOCTYPE html>
-          <html>
-            <head>
-              <title>Bill - ${this.selectedBillRecord()?.farmerName || 'Print'}</title>
-              ${styles}
-              <style>
-                @page { size: A4; margin: 10mm; }
-                body {
-                  margin: 0;
-                  padding: 10px;
-                  background: #ffffff !important;
-                  -webkit-print-color-adjust: exact !important;
-                  print-color-adjust: exact !important;
-                }
-                .online-bill-sheet {
-                  box-shadow: none !important;
-                  border: none !important;
-                  width: 100% !important;
-                  max-width: 650px !important;
-                  margin: 0 auto !important;
-                  padding: 0 !important;
-                  overflow: visible !important;
-                  height: auto !important;
-                }
-              </style>
-            </head>
-            <body>
-              ${billElement.outerHTML}
-            </body>
-          </html>
-        `);
+        // Ensure head/body exist and clone styles safely without string interpolation
+        if (!iframeDoc.head || !iframeDoc.body) {
+          iframeDoc.close();
+          window.print();
+          return;
+        }
+
+        const safeTitle = iframeDoc.createElement('title');
+        safeTitle.textContent = `Bill - ${this.selectedBillRecord()?.farmerName || 'Print'}`;
+        iframeDoc.head.replaceChildren(safeTitle);
+
+        document.querySelectorAll('style, link[rel="stylesheet"]').forEach((styleEl) => {
+          iframeDoc.head.appendChild(iframeDoc.importNode(styleEl, true));
+        });
+
+        const printStyle = iframeDoc.createElement('style');
+        printStyle.textContent = `
+          @page { size: A4; margin: 10mm; }
+          body {
+            margin: 0;
+            padding: 10px;
+            background: #ffffff !important;
+            -webkit-print-color-adjust: exact !important;
+            print-color-adjust: exact !important;
+          }
+          .online-bill-sheet {
+            box-shadow: none !important;
+            border: none !important;
+            width: 100% !important;
+            max-width: 650px !important;
+            margin: 0 auto !important;
+            padding: 0 !important;
+            overflow: visible !important;
+            height: auto !important;
+          }
+        `;
+        iframeDoc.head.appendChild(printStyle);
+
+        iframeDoc.body.replaceChildren(iframeDoc.importNode(billElement, true));
         iframeDoc.close();
+
         iframe.contentWindow?.focus();
         setTimeout(() => {
           iframe.contentWindow?.print();

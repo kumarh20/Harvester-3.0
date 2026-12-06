@@ -32,29 +32,29 @@
         window.location.reload();
       });
 
+      function triggerSafeChunkReload() {
+        try {
+          const state = (window.history.state && typeof window.history.state === 'object') ? window.history.state : {};
+          const lastReload = Number(state.chunkReloadTs || 0);
+          const now = Date.now();
+          if (!lastReload || now - lastReload > 8000) {
+            window.history.replaceState({ ...state, chunkReloadTs: now }, '');
+            window.location.reload();
+          }
+        } catch {}
+      }
+
       window.addEventListener('error', (event) => {
         const msg = (event && (event.message || (event.error && event.error.message))) || '';
         if (/Failed to fetch dynamically imported module|Importing a module script failed/i.test(msg)) {
-          const key = 'chunk_reload_ts';
-          const lastReload = sessionStorage.getItem(key);
-          const now = Date.now();
-          if (!lastReload || now - parseInt(lastReload, 10) > 8000) {
-            sessionStorage.setItem(key, String(now));
-            window.location.reload();
-          }
+          triggerSafeChunkReload();
         }
       });
 
       window.addEventListener('unhandledrejection', (event) => {
         const reason = (event && event.reason && (event.reason.message || event.reason.toString())) || '';
         if (/Failed to fetch dynamically imported module|Importing a module script failed/i.test(reason)) {
-          const key = 'chunk_reload_ts';
-          const lastReload = sessionStorage.getItem(key);
-          const now = Date.now();
-          if (!lastReload || now - parseInt(lastReload, 10) > 8000) {
-            sessionStorage.setItem(key, String(now));
-            window.location.reload();
-          }
+          triggerSafeChunkReload();
         }
       });
 

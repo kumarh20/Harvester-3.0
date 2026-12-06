@@ -6,11 +6,17 @@ import {
   signOut,
   type User
 } from 'firebase/auth';
+import { FleetRuntimeStore } from '../../core/services/fleet-runtime.store';
 
 @Injectable({ providedIn: 'root' })
 export class AuthService {
 
-  constructor(private auth: Auth) {}
+  constructor(
+    private auth: Auth,
+    private runtimeStore: FleetRuntimeStore
+  ) {
+    this.purgeLegacyBrowserStorage();
+  }
 
   // Convert phone to email for standard Firebase Email/Password auth
   private phoneToEmail(phone: string): string {
@@ -38,55 +44,26 @@ export class AuthService {
   }
 
   /**
-   * Cleans up all sensitive user business data, cached records, team mappings,
-   * and session keys from localStorage and sessionStorage to prevent data leaks
-   * on shared devices and eliminate single-device dependency.
+   * Purges any legacy business data, role flags, cached records, or PII left behind
+   * in browser storage from earlier versions, and resets in-memory session state.
    */
-  clearSensitiveSessionData(): void {
-    if (typeof localStorage === 'undefined') return;
-
-    const sensitiveKeys = [
-      'harvester_records_cache',
-      'harvester_records',
-      'harvester_reminders_cache',
-      'harvester_phone_fleet_mappings',
-      'harvester_fleet_invites',
-      'harvester_app_notifications_list_v1',
-      'harvester_list',
-      'default_harvester',
-      'user_name',
-      'user_phone'
-    ];
-
-    sensitiveKeys.forEach(k => {
-      try {
-        localStorage.removeItem(k);
-      } catch {}
-    });
-
+  purgeLegacyBrowserStorage(): void {
     try {
-      const keysToRemove: string[] = [];
-      for (let i = 0; i < localStorage.length; i++) {
-        const key = localStorage.key(i);
-        if (key && (
-          key.startsWith('user_') ||
-          key.startsWith('harvester_fleet_') ||
-          key.startsWith('harvester_role_') ||
-          key.startsWith('fleet_join_ack_') ||
-          key.startsWith('harvester_notif_') ||
-          key.startsWith('daily_slot_')
-        )) {
-          keysToRemove.push(key);
-        }
+      if (typeof window !== 'undefined' && window.localStorage) {
+        window.localStorage.clear();
       }
-      keysToRemove.forEach(k => localStorage.removeItem(k));
     } catch {}
 
-    if (typeof sessionStorage !== 'undefined') {
-      try {
-        sessionStorage.clear();
-      } catch {}
-    }
+    try {
+      if (typeof window !== 'undefined' && window.sessionStorage) {
+        window.sessionStorage.clear();
+      }
+    } catch {}
+  }
+
+  clearSensitiveSessionData(): void {
+    this.runtimeStore.reset();
+    this.purgeLegacyBrowserStorage();
   }
 
   async logout(): Promise<void> {

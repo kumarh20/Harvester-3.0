@@ -14,7 +14,14 @@
         "harvesters": { "type": "array" },
         "reminders": { "type": "array" },
         "seasons": { "type": "array" },
-        "defaultSeasonId": { "type": "string" }
+        "defaultSeasonId": { "type": "string" },
+        "preferences": { "type": "object" },
+        "savedFields": { "type": "array" },
+        "notifications": { "type": "array" },
+        "notificationState": { "type": "object" },
+        "joinedFleetId": { "type": "string" },
+        "fleetRole": { "type": "string" },
+        "assignedHarvester": { "type": "string" }
       }
     },
     "Record": {
@@ -90,12 +97,38 @@
         "createdByName": { "type": "string" },
         "role": { "type": "string" }
       }
+    "AccountDirectory": {
+      "title": "AccountDirectory",
+      "description": "Minimal non-PII index used to verify whether a phone number is registered for collaboration invites",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string" },
+        "name": { "type": "string" },
+        "exists": { "type": "boolean" },
+        "updatedAt": { "type": "string" }
+      }
+    },
+    "FleetMemberPhoneMap": {
+      "title": "FleetMemberPhoneMap",
+      "description": "Phone-indexed fleet collaboration request and assignment status",
+      "type": "object",
+      "properties": {
+        "fleetId": { "type": "string" },
+        "ownerUid": { "type": "string" },
+        "phone": { "type": "string" },
+        "status": { "type": "string" },
+        "assignedHarvester": { "type": "string" }
+      }
     }
   },
   "firestore": {
     "/users/{userId}": {
       "schema": "User",
-      "description": "User profile data, harvester settings, and synchronized reminder fallbacks"
+      "description": "User profile data, preferences, saved fields, notifications, harvester settings, and synchronized reminder fallbacks"
+    },
+    "/account_directory/{phone}": {
+      "schema": "AccountDirectory",
+      "description": "Minimal phone-to-UID registration check index for team invitations"
     },
     "/records/{recordId}": {
       "schema": "Record",
@@ -113,9 +146,9 @@
       "schema": "FleetGroup",
       "description": "Fleet organization groups with members and metadata"
     },
-    "/fleet_invites/{inviteCode}": {
-      "schema": "FleetInvite",
-      "description": "Short-lived or reusable 6-digit fleet join invitation codes"
+    "/fleet_members_by_phone/{phone}": {
+      "schema": "FleetMemberPhoneMap",
+      "description": "Pending and active collaborator mapping indexed by 10-digit phone"
     }
   }
 }

@@ -16,6 +16,7 @@ import { FilterDrawerComponent } from '../../shared/components/filter-drawer/fil
 import { DateTimePickerDialogComponent, DateTimePickerResult } from '../../shared/components/date-time-picker-dialog/date-time-picker-dialog.component';
 import { AppNavigationService } from '../../core/services/app-navigation.service';
 import { FleetService } from '../../core/services/fleet.service';
+import { FleetRuntimeStore } from '../../core/services/fleet-runtime.store';
 import { parseDate, formatDateDisplay, formatDateForInput, normalizeDateToKey } from '../../core/utils/date.utils';
 import { 
   DashboardDateFilter, 
@@ -54,54 +55,21 @@ interface Stats {
 export class DashboardComponent implements OnInit {
   public userService = inject(UserService);
   public fleetService = inject(FleetService);
+  private runtimeStore = inject(FleetRuntimeStore);
 
   // Business / Company Name for stylish hero header
   companyName = computed(() => {
     const profile = this.userService.userProfile();
-    const busName = profile?.businessName?.trim();
+    const busName = profile?.businessName?.trim() || this.runtimeStore.businessName().trim();
     if (busName) return busName;
-
-    const uid = profile?.uid;
-    if (uid && typeof localStorage !== 'undefined') {
-      const cached = localStorage.getItem(`user_business_name_${uid}`);
-      if (cached?.trim()) return cached.trim();
-    }
-
-    if (typeof localStorage !== 'undefined') {
-      for (let i = 0; i < localStorage.length; i++) {
-        const key = localStorage.key(i);
-        if (key && key.startsWith('user_business_name_')) {
-          const val = localStorage.getItem(key);
-          if (val?.trim()) return val.trim();
-        }
-      }
-    }
-
     return 'Harvester Cutting Services';
   });
 
   // User Name for welcome back greeting
   userName = computed(() => {
     const profile = this.userService.userProfile();
-    const name = profile?.name?.trim();
+    const name = profile?.name?.trim() || this.runtimeStore.userName().trim();
     if (name && name.toLowerCase() !== 'operator') return name;
-
-    const uid = profile?.uid;
-    if (uid && typeof localStorage !== 'undefined') {
-      const cached = localStorage.getItem(`user_name_${uid}`);
-      if (cached?.trim() && cached.toLowerCase() !== 'operator') return cached.trim();
-    }
-
-    if (typeof localStorage !== 'undefined') {
-      for (let i = 0; i < localStorage.length; i++) {
-        const key = localStorage.key(i);
-        if (key && key.startsWith('user_name_')) {
-          const val = localStorage.getItem(key);
-          if (val?.trim() && val.toLowerCase() !== 'operator') return val.trim();
-        }
-      }
-    }
-
     return name || 'Operator';
   });
 
@@ -184,10 +152,8 @@ export class DashboardComponent implements OnInit {
     }).length;
   });
 
-  // Settlement due chip state
-  private dismissedDueToken = signal<string | null>(
-    typeof sessionStorage !== 'undefined' ? sessionStorage.getItem('harvester_dismissed_due_chip') : null
-  );
+  // Settlement due chip state (in-memory runtime store)
+  private dismissedDueToken = this.runtimeStore.dismissedDueToken;
 
   /**
    * Generates a unique token based on current due status & latest notification.
@@ -882,13 +848,10 @@ export class DashboardComponent implements OnInit {
     const dueNotifs = this.notificationService.notifications().filter(n => n.type === 'settlement_due');
     dueNotifs.forEach(n => this.notificationService.markAsRead(n.id));
 
-    // Store dismissal token so it stays hidden after reading
+    // Store dismissal token in memory so it stays hidden after reading
     const token = this.currentDueToken();
     if (token) {
       this.dismissedDueToken.set(token);
-      if (typeof sessionStorage !== 'undefined') {
-        sessionStorage.setItem('harvester_dismissed_due_chip', token);
-      }
     }
 
     // Navigate to records with dueToday filter
@@ -906,9 +869,6 @@ export class DashboardComponent implements OnInit {
     const token = this.currentDueToken();
     if (token) {
       this.dismissedDueToken.set(token);
-      if (typeof sessionStorage !== 'undefined') {
-        sessionStorage.setItem('harvester_dismissed_due_chip', token);
-      }
     }
   }
 

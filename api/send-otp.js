@@ -19,19 +19,44 @@ function getFirebaseAdmin() {
   return admin;
 }
 
-// Enable CORS for Vercel Serverless Function
-function setCorsHeaders(res) {
-  res.setHeader('Access-Control-Allow-Credentials', 'true');
-  res.setHeader('Access-Control-Allow-Origin', '*');
-  res.setHeader('Access-Control-Allow-Methods', 'GET,OPTIONS,PATCH,DELETE,POST,PUT');
-  res.setHeader(
-    'Access-Control-Allow-Headers',
-    'X-CSRF-Token, X-Requested-With, Accept, Accept-Version, Content-Length, Content-MD5, Content-Type, Date, X-Api-Version, Authorization'
+const ALLOWED_EXACT_ORIGINS = new Set([
+  'https://harvester-tracker-f6cab.web.app',
+  'https://harvester-tracker-f6cab.firebaseapp.com',
+  'https://kumarh20.github.io',
+  'https://harvester-whatsapp-otp-backend.vercel.app',
+  'http://localhost:3000',
+  'http://localhost:4200',
+  'http://localhost',
+  'capacitor://localhost',
+  'https://localhost'
+]);
+
+function isAllowedOrigin(origin) {
+  if (!origin || typeof origin !== 'string') return false;
+  if (ALLOWED_EXACT_ORIGINS.has(origin)) return true;
+  return (
+    /^https:\/\/[a-z0-9-]+\.run\.app$/i.test(origin) ||
+    /^https:\/\/[a-z0-9-]+\.vercel\.app$/i.test(origin) ||
+    /^http:\/\/localhost(:[0-9]+)?$/i.test(origin) ||
+    /^http:\/\/127\.0\.0\.1(:[0-9]+)?$/i.test(origin)
   );
 }
 
+// Strict Origin-Checked CORS & Security Headers
+function setCorsHeaders(req, res) {
+  const origin = req.headers?.origin;
+  res.setHeader('Vary', 'Origin');
+  if (isAllowedOrigin(origin)) {
+    res.setHeader('Access-Control-Allow-Origin', origin);
+  }
+  res.setHeader('Access-Control-Allow-Methods', 'POST,OPTIONS');
+  res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, X-Requested-With');
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('Cache-Control', 'no-store');
+}
+
 module.exports = async function handler(req, res) {
-  setCorsHeaders(res);
+  setCorsHeaders(req, res);
 
   // Handle preflight OPTIONS request
   if (req.method === 'OPTIONS') {
@@ -46,19 +71,27 @@ module.exports = async function handler(req, res) {
   }
 
   try {
-    const { phoneNumber, mode } = req.body || {};
+    const body = req.body && typeof req.body === 'object' ? req.body : {};
+    const { phoneNumber, mode } = body;
 
-    if (!phoneNumber) {
+    if (typeof phoneNumber !== 'string' || phoneNumber.trim().length === 0 || phoneNumber.length > 24) {
       return res.status(400).json({
         success: false,
         message: 'Phone number is required / मोबाइल नंबर आवश्यक है।'
       });
     }
 
-    // Sanitize phone number: strip non-digits, keep last 10 digits
-    const cleanPhone = String(phoneNumber).replace(/\D/g, '').slice(-10);
+    if (mode !== undefined && mode !== 'login' && mode !== 'signup') {
+      return res.status(400).json({
+        success: false,
+        message: 'Invalid mode parameter.'
+      });
+    }
 
-    if (cleanPhone.length !== 10) {
+    // Sanitize phone number: strip non-digits, keep last 10 digits
+    const cleanPhone = phoneNumber.replace(/\D/g, '').slice(-10);
+
+    if (cleanPhone.length !== 10 || !/^[6-9]\d{9}$/.test(cleanPhone)) {
       return res.status(400).json({
         success: false,
         message: 'Please provide a valid 10-digit Indian phone number / कृपया मान्य 10 अंकों का मोबाइल नंबर दर्ज करें।'
@@ -142,6 +175,7 @@ module.exports = async function handler(req, res) {
     await otpDocRef.set({
       otp: otp,
       phoneNumber: cleanPhone,
+      failedAttempts: 0,
       expiresAt: firebaseAdmin.firestore.Timestamp.fromDate(expiresAtDate),
       expiresAtMs: expiresAtDate.getTime(),
       createdAt: firebaseAdmin.firestore.Timestamp.now()

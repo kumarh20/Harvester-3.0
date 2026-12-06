@@ -1,6 +1,7 @@
 import { computed, inject, Injectable, signal } from '@angular/core';
 import { Auth } from '@angular/fire/auth';
 import { FirestoreService } from '../../services/firestore/firestore-service';
+import { FleetRuntimeStore } from './fleet-runtime.store';
 import type { Record, HarvestRecord } from '../models/record.model';
 
 export type { Record, HarvestRecord };
@@ -19,19 +20,13 @@ export class RecordsService {
   prefillFarmerData = signal<{ name: string; phone: string } | null>(null);
 
   private auth = inject(Auth, { optional: true });
+  private runtimeStore = inject(FleetRuntimeStore);
 
   constructor(private firestoreService: FirestoreService) {}
 
   async loadRecords(): Promise<void> {
     this.isLoading.set(true);
     try {
-      // Purge any legacy unencrypted records from localStorage to protect user privacy
-      if (typeof localStorage !== 'undefined') {
-        try {
-          localStorage.removeItem('harvester_records_cache');
-          localStorage.removeItem('harvester_records');
-        } catch {}
-      }
       const records = await this.firestoreService.getUserRecords();
       this.recordsSignal.set(records);
     } catch (e) {
@@ -63,10 +58,7 @@ export class RecordsService {
     if (!record) throw new Error('Record not found');
     const total = record.totalPayment ?? 0;
     const uid = this.auth?.currentUser?.uid;
-    const currentUserName = (typeof localStorage !== 'undefined' && (
-      (uid && localStorage.getItem(`user_name_${uid}`)) || 
-      localStorage.getItem('user_name')
-    )) || 'Operator';
+    const currentUserName = this.runtimeStore.userName() || 'Operator';
     await this.firestoreService.updateRecord(id, {
       paidOnSight: total,
       pendingAmount: 0,

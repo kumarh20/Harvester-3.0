@@ -2,15 +2,17 @@ import { Injectable, signal, computed } from '@angular/core';
 import { Firestore } from '@angular/fire/firestore';
 import { doc, getDoc, setDoc } from 'firebase/firestore';
 import { Auth } from '@angular/fire/auth';
+import { FleetRuntimeStore } from './fleet-runtime.store';
+import { observeAuthState } from '../utils/firebase-auth.utils';
 
 const DEFAULT_HARVESTERS = ['Harvester 1'];
 
 @Injectable({ providedIn: 'root' })
 export class HarvesterService {
-  private harvestersSignal = signal<string[]>([]);
+  private harvestersSignal = signal<string[]>([...DEFAULT_HARVESTERS]);
   harvesters = computed(() => this.harvestersSignal());
 
-  private defaultHarvesterSignal = signal<string>('');
+  private defaultHarvesterSignal = signal<string>(DEFAULT_HARVESTERS[0]);
   defaultHarvester = computed(() => this.defaultHarvesterSignal());
 
   private collaboratorReadOnlySignal = signal<boolean>(false);
@@ -20,8 +22,19 @@ export class HarvesterService {
 
   constructor(
     private firestore: Firestore,
-    private auth: Auth
-  ) {}
+    private auth: Auth,
+    private runtimeStore: FleetRuntimeStore
+  ) {
+    observeAuthState(this.auth).subscribe((user) => {
+      if (!user) {
+        this.collaboratorReadOnlySignal.set(false);
+        this.assignedHarvesterLockSignal.set('');
+        this.fleetOwnerUidSignal.set(null);
+        this.harvestersSignal.set([...DEFAULT_HARVESTERS]);
+        this.defaultHarvesterSignal.set(DEFAULT_HARVESTERS[0]);
+      }
+    });
+  }
 
   registerOwnerHarvesterSync(cb: (harvesters: string[]) => Promise<void>): void {
     this.onOwnerHarvestersChanged = cb;
@@ -38,37 +51,23 @@ export class HarvesterService {
   }
 
   private isCollaboratorMode(): boolean {
-    if (this.collaboratorReadOnlySignal()) return true;
-    const uid = this.auth.currentUser?.uid;
-    if (uid && typeof localStorage !== 'undefined') {
-      return localStorage.getItem(`harvester_role_${uid}`) === 'collaborator';
-    }
-    return false;
+    return this.collaboratorReadOnlySignal() || this.runtimeStore.role() === 'collaborator';
   }
 
   private getLockedAssignedHarvester(): string {
     const sigVal = this.assignedHarvesterLockSignal().trim();
     if (sigVal) return sigVal;
-    const uid = this.auth.currentUser?.uid;
-    if (uid && typeof localStorage !== 'undefined' && this.isCollaboratorMode()) {
-      return (localStorage.getItem(`harvester_assigned_machine_${uid}`) || '').trim();
+    if (this.isCollaboratorMode()) {
+      return this.runtimeStore.assignedHarvester().trim();
     }
     return '';
   }
 
   private getCachedOwnerUid(): string | null {
     if (this.fleetOwnerUidSignal()) return this.fleetOwnerUidSignal();
-    const uid = this.auth.currentUser?.uid;
-    if (!uid || typeof localStorage === 'undefined') return null;
-    try {
-      if (localStorage.getItem(`harvester_role_${uid}`) === 'collaborator') {
-        const raw = localStorage.getItem(`harvester_fleet_${uid}`);
-        if (raw) {
-          const parsed = JSON.parse(raw);
-          return parsed?.ownerUid || parsed?.id || null;
-        }
-      }
-    } catch {}
+    if (this.runtimeStore.role() === 'collaborator') {
+      return this.runtimeStore.ownerUid() || this.runtimeStore.activeFleet()?.ownerUid || null;
+    }
     return null;
   }
 
@@ -97,39 +96,21 @@ export class HarvesterService {
 
     this.harvestersSignal.set([...list]);
     this.defaultHarvesterSignal.set(activeDefault);
-
-    try {
-      localStorage.setItem('harvester_list', JSON.stringify(list));
-      localStorage.setItem('default_harvester', activeDefault);
-    } catch {
-      // Ignored
-    }
   }
 
   /**
-   * Load user's harvester list and default selection from Firestore/local cache.
+   * Load user's harvester list and default selection from Firestore.
    * For collaborators, loads owner's fleet harvesters and enforces assignedHarvester if set.
    */
   async loadHarvesters(): Promise<string[]> {
-    let localDefault = '';
-    let localList: string[] = [];
-    try {
-      localDefault = localStorage.getItem('default_harvester') || '';
-      const cached = localStorage.getItem('harvester_list');
-      if (cached) {
-        localList = JSON.parse(cached);
-      }
-    } catch {
-      // Ignored
-    }
+    const currentDefault = this.defaultHarvesterSignal();
+    const currentList = this.harvestersSignal();
 
     const uid = this.auth.currentUser?.uid;
     if (!uid) {
-      const list = Array.isArray(localList) && localList.length > 0
-        ? [...localList]
-        : [...DEFAULT_HARVESTERS];
-      const activeDefault = (localDefault && list.includes(localDefault))
-        ? localDefault
+      const list = currentList.length > 0 ? [...currentList] : [...DEFAULT_HARVESTERS];
+      const activeDefault = (currentDefault && list.includes(currentDefault))
+        ? currentDefault
         : list[0];
       this.harvestersSignal.set(list);
       this.defaultHarvesterSignal.set(activeDefault);
@@ -171,37 +152,30 @@ export class HarvesterService {
         }
 
         if (fleetHarvesters.length === 0) {
-          fleetHarvesters = localList.length > 0 ? localList : [...DEFAULT_HARVESTERS];
+          fleetHarvesters = currentList.length > 0 ? [...currentList] : [...DEFAULT_HARVESTERS];
         }
 
-        const preferred = lockedMachine || (localDefault && fleetHarvesters.includes(localDefault) ? localDefault : fleetHarvesters[0]);
+        const preferred = lockedMachine || (currentDefault && fleetHarvesters.includes(currentDefault) ? currentDefault : fleetHarvesters[0]);
         this.applyFleetHarvesters(fleetHarvesters, preferred);
         return this.harvestersSignal();
       }
 
       const list = Array.isArray(data?.['harvesters']) && data!['harvesters'].length > 0
         ? [...(data['harvesters'] as string[])]
-        : (localList.length > 0 ? localList : [...DEFAULT_HARVESTERS]);
+        : [...DEFAULT_HARVESTERS];
 
-      let activeDefault = (data?.['defaultHarvester'] as string) || localDefault || list[0];
+      let activeDefault = (data?.['defaultHarvester'] as string) || list[0];
       if (!list.includes(activeDefault)) {
         activeDefault = list[0] || DEFAULT_HARVESTERS[0];
       }
 
       this.harvestersSignal.set(list);
       this.defaultHarvesterSignal.set(activeDefault);
-
-      try {
-        localStorage.setItem('harvester_list', JSON.stringify(list));
-        localStorage.setItem('default_harvester', activeDefault);
-      } catch {
-        // Ignored
-      }
       return list;
     } catch (e) {
-      console.warn('Could not load harvesters from Firestore, falling back to local cache', e);
-      const list = localList.length > 0 ? localList : [...DEFAULT_HARVESTERS];
-      const activeDefault = (localDefault && list.includes(localDefault)) ? localDefault : list[0];
+      console.warn('Could not load harvesters from Firestore, keeping in-memory defaults', e);
+      const list = currentList.length > 0 ? currentList : [...DEFAULT_HARVESTERS];
+      const activeDefault = (currentDefault && list.includes(currentDefault)) ? currentDefault : list[0];
       this.harvestersSignal.set(list);
       this.defaultHarvesterSignal.set(activeDefault);
       return list;
@@ -209,7 +183,7 @@ export class HarvesterService {
   }
 
   /**
-   * Save full harvester list and default selection to Firestore & localStorage (Owner only).
+   * Save full harvester list and default selection to Firestore (Owner only).
    */
   async setHarvesters(harvesters: string[], defaultHarvesterName?: string): Promise<void> {
     if (this.isCollaboratorMode()) {
@@ -226,13 +200,6 @@ export class HarvesterService {
 
     this.harvestersSignal.set([...list]);
     this.defaultHarvesterSignal.set(activeDefault);
-
-    try {
-      localStorage.setItem('harvester_list', JSON.stringify(list));
-      localStorage.setItem('default_harvester', activeDefault);
-    } catch {
-      // Ignored
-    }
 
     const uid = this.auth.currentUser?.uid;
     if (uid) {
@@ -264,12 +231,6 @@ export class HarvesterService {
     if (!trimmed || !list.includes(trimmed)) return;
 
     this.defaultHarvesterSignal.set(trimmed);
-
-    try {
-      localStorage.setItem('default_harvester', trimmed);
-    } catch {
-      // Ignored
-    }
 
     if (this.isCollaboratorMode()) {
       return;

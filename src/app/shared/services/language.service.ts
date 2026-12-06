@@ -1,4 +1,5 @@
-import { Injectable, signal, computed } from '@angular/core';
+import { Injectable, computed, inject } from '@angular/core';
+import { UserPreferencesService } from '../../core/services/user-preferences.service';
 
 export type Language = 'hi' | 'en';
 
@@ -6,47 +7,27 @@ export type Language = 'hi' | 'en';
   providedIn: 'root'
 })
 export class LanguageService {
-  private readonly STORAGE_KEY = 'language';
-  private readonly DEFAULT_LANGUAGE: Language = 'en';
+  private userPreferences = inject(UserPreferencesService);
 
-  // Current language signal
-  private currentLanguage = signal<Language>(this.DEFAULT_LANGUAGE);
-
-  // Public readonly accessor
-  public readonly language = this.currentLanguage.asReadonly();
+  // Public readonly accessor synced from Firestore-backed UserPreferencesService
+  public readonly language = computed<Language>(
+    () => this.userPreferences.preferences().language
+  );
 
   // Computed signal for checking if Hindi
-  public readonly isHindi = computed(() => this.currentLanguage() === 'hi');
-
-  constructor() {
-    this.initializeLanguage();
-  }
+  public readonly isHindi = computed(() => this.language() === 'hi');
 
   /**
-   * Initialize language from localStorage
-   */
-  private initializeLanguage(): void {
-    const stored = localStorage.getItem(this.STORAGE_KEY);
-    if (stored === 'hi' || stored === 'en') {
-      this.currentLanguage.set(stored as Language);
-    } else {
-      this.currentLanguage.set(this.DEFAULT_LANGUAGE);
-      localStorage.setItem(this.STORAGE_KEY, this.DEFAULT_LANGUAGE);
-    }
-  }
-
-  /**
-   * Set language preference
+   * Set language preference and persist to Firestore
    */
   setLanguage(lang: Language): void {
-    this.currentLanguage.set(lang);
-    localStorage.setItem(this.STORAGE_KEY, lang);
+    void this.userPreferences.updatePreferences({ language: lang });
   }
 
   /**
    * Get current language
    */
   getCurrentLanguage(): Language {
-    return this.currentLanguage();
+    return this.language();
   }
 }

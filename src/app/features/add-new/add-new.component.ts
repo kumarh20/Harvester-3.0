@@ -1,4 +1,4 @@
-import { Component, signal, computed, effect, ViewEncapsulation, OnInit } from '@angular/core';
+import { Component, signal, computed, effect, inject, ViewEncapsulation, OnInit } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormBuilder, FormGroup, ReactiveFormsModule, Validators } from '@angular/forms';
 import { ActivatedRoute, Router } from '@angular/router';
@@ -23,6 +23,7 @@ import { TranslationService } from '../../shared/services/translation.service';
 import { DialogService } from '../../shared/services/dialog.service';
 import { Auth } from '@angular/fire/auth';
 import { AppNavigationService } from '../../core/services/app-navigation.service';
+import { UserPreferencesService } from '../../core/services/user-preferences.service';
 import { parseDate, formatDateToDDMMYYYY } from '../../core/utils/date.utils';
 
 @Component({
@@ -45,6 +46,7 @@ import { parseDate, formatDateToDDMMYYYY } from '../../core/utils/date.utils';
   encapsulation: ViewEncapsulation.None
 })
 export class AddNewComponent implements OnInit {
+  private userPreferences = inject(UserPreferencesService);
   // Reactive Form with FormControls
   recordForm!: FormGroup;
 
@@ -313,15 +315,8 @@ export class AddNewComponent implements OnInit {
   }
 
   private getDefaultRate(): number {
-    try {
-      const saved = localStorage.getItem('defaultRatePerAcre');
-      if (saved && !isNaN(Number(saved)) && Number(saved) > 0) {
-        return Number(saved);
-      }
-    } catch {
-      // Ignored
-    }
-    return 2500;
+    const rate = this.userPreferences.preferences().defaultRatePerAcre;
+    return rate && rate > 0 ? rate : 2500;
   }
 
   getCurrentTimeString(): string {
