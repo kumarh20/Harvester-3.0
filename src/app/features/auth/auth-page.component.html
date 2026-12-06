@@ -228,14 +228,41 @@
                     </div>
                     }
 
-                    <mat-form-field appearance="outline" class="auth-form-field">
-                        <mat-label>{{ translationService.get('auth.passwordLabel') }}</mat-label>
-                        <input matInput [type]="hideLoginPassword() ? 'password' : 'text'" formControlName="password" [placeholder]="translationService.get('auth.passwordPlaceholder')">
-                        <mat-icon matPrefix>lock</mat-icon>
-                        <button mat-icon-button matSuffix type="button" (click)="hideLoginPassword.set(!hideLoginPassword())">
+                    <mat-form-field appearance="outline" class="auth-form-field" [class.field-has-error]="passwordLoginForm.get('password')?.invalid && (passwordLoginForm.get('password')?.touched || passwordLoginForm.get('password')?.dirty)">
+                        <mat-label>{{ translationService.get('auth.passwordLabel') }} *</mat-label>
+                        <input matInput
+                               type="tel"
+                               inputmode="numeric"
+                               pattern="[0-9]*"
+                               maxlength="6"
+                               autocomplete="current-password"
+                               formControlName="password"
+                               (input)="onLoginPasscodeInput($event)"
+                               [class.passcode-masked]="hideLoginPassword()"
+                               [placeholder]="translationService.get('auth.passwordPlaceholder')">
+                        <mat-icon matPrefix>pin</mat-icon>
+                        <button mat-icon-button matSuffix type="button" (click)="hideLoginPassword.set(!hideLoginPassword())" [attr.aria-label]="hideLoginPassword() ? 'Show passcode' : 'Hide passcode'">
                             <mat-icon>{{hideLoginPassword() ? 'visibility_off' : 'visibility'}}</mat-icon>
                         </button>
                     </mat-form-field>
+
+                    @if (passwordLoginForm.get('password')?.invalid && (passwordLoginForm.get('password')?.touched || passwordLoginForm.get('password')?.dirty)) {
+                    <div class="auth-input-feedback error" id="pwd-passcode-error">
+                        <mat-icon>error_outline</mat-icon>
+                        <span>
+                            @if (passwordLoginForm.get('password')?.hasError('required')) {
+                                {{ translationService.get('auth.passwordRequired') }}
+                            } @else {
+                                {{ translationService.get('auth.passwordMinLength') }}
+                            }
+                        </span>
+                    </div>
+                    } @else if (passwordLoginForm.get('password')?.valid && passwordLoginForm.get('password')?.value) {
+                    <div class="auth-input-feedback valid" id="pwd-passcode-valid">
+                        <mat-icon>check_circle</mat-icon>
+                        <span>{{ translationService.getCurrentLanguage() === 'hi' ? 'मान्य 6-अंकीय पासकोड' : 'Valid 6-digit passcode' }}</span>
+                    </div>
+                    }
 
                     <button type="submit" class="submit-button" [disabled]="passwordLoginForm.invalid" mat-raised-button color="primary">
                         {{ translationService.get('auth.signIn') }}
@@ -351,6 +378,39 @@
                     </div>
                     }
 
+                    <!-- 6-Digit Passcode Field (MANDATORY) -->
+                    <mat-form-field appearance="outline" class="auth-form-field" [class.field-has-error]="signupPasscodeTouched() && !!signupPasscodeError()">
+                        <mat-label>{{ translationService.get('auth.passwordLabel') }} *</mat-label>
+                        <input matInput
+                               type="tel"
+                               inputmode="numeric"
+                               pattern="[0-9]*"
+                               maxlength="6"
+                               autocomplete="new-password"
+                               enterkeyhint="done"
+                               [value]="signupPasscode()"
+                               (input)="onSignupPasscodeInput($event)"
+                               (blur)="signupPasscodeTouched.set(true)"
+                               [class.passcode-masked]="hideSignupPasscode()"
+                               [placeholder]="translationService.get('auth.createPasswordPlaceholder')">
+                        <mat-icon matPrefix>pin</mat-icon>
+                        <button mat-icon-button matSuffix type="button" (click)="hideSignupPasscode.set(!hideSignupPasscode())" [attr.aria-label]="hideSignupPasscode() ? 'Show passcode' : 'Hide passcode'">
+                            <mat-icon>{{ hideSignupPasscode() ? 'visibility_off' : 'visibility' }}</mat-icon>
+                        </button>
+                    </mat-form-field>
+
+                    @if (signupPasscodeTouched() && signupPasscodeError()) {
+                    <div class="auth-input-feedback error" id="signup-passcode-error">
+                        <mat-icon>error_outline</mat-icon>
+                        <span>{{ signupPasscodeError() }}</span>
+                    </div>
+                    } @else if (signupPasscodeTouched() && isSignupPasscodeValid()) {
+                    <div class="auth-input-feedback valid" id="signup-passcode-valid">
+                        <mat-icon>check_circle</mat-icon>
+                        <span>{{ translationService.getCurrentLanguage() === 'hi' ? 'मान्य 6-अंकीय पासकोड' : 'Valid 6-digit passcode' }}</span>
+                    </div>
+                    }
+
                     <div class="form-checkbox">
                         <label class="checkbox-label">
                             <input
@@ -366,7 +426,7 @@
 
                     <!-- Send OTP & Register Button -->
                     <button type="button" class="submit-button whatsapp-submit-btn" 
-                            [disabled]="signupLoading() || !isSignupNameValid() || !isSignupBusinessNameValid() || !isSignupPhoneValid() || !signupAgreeTerms()" 
+                            [disabled]="signupLoading() || !isSignupNameValid() || !isSignupBusinessNameValid() || !isSignupPhoneValid() || !isSignupPasscodeValid() || !signupAgreeTerms()" 
                             (click)="sendSignupOtp()"
                             mat-raised-button color="primary">
                         @if (!signupLoading()) {

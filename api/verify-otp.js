@@ -103,6 +103,25 @@ module.exports = async function handler(req, res) {
       });
     }
 
+    const rawPasscode = body.passcode;
+    let cleanPasscode = null;
+    if (rawPasscode !== undefined && rawPasscode !== null && String(rawPasscode).trim() !== '') {
+      if (typeof rawPasscode !== 'string') {
+        return res.status(400).json({
+          success: false,
+          message: 'Passcode must be a 6-digit number / पासकोड 6 अंकों की संख्या होना चाहिए।'
+        });
+      }
+      const trimmedPasscode = rawPasscode.trim();
+      if (!/^\d{6}$/.test(trimmedPasscode)) {
+        return res.status(400).json({
+          success: false,
+          message: 'Passcode must be exactly 6 digits / पासकोड ठीक 6 अंकों का होना चाहिए।'
+        });
+      }
+      cleanPasscode = trimmedPasscode;
+    }
+
     // 1. Get Firebase Admin & Firestore
     const firebaseAdmin = getFirebaseAdmin();
     const db = firebaseAdmin.firestore();
@@ -271,15 +290,36 @@ module.exports = async function handler(req, res) {
       updatedAt: firebaseAdmin.firestore.FieldValue.serverTimestamp()
     }, { merge: true }).catch(() => {});
 
-    // 8. Ensure Firebase Auth user exists for this UID
+    // 8. Ensure Firebase Auth user exists for this UID (and set 6-digit passcode if provided on signup)
+    let existingAuthUser = null;
     try {
-      await firebaseAdmin.auth().getUser(targetUid);
-    } catch (authErr) {
+      existingAuthUser = await firebaseAdmin.auth().getUser(targetUid);
+    } catch {
+      existingAuthUser = null;
+    }
+
+    if (existingAuthUser) {
+      if (cleanPasscode) {
+        try {
+          const updatePayload = { password: cleanPasscode };
+          if (!existingAuthUser.email) {
+            updatePayload.email = `${cleanPhone}@harvester.app`;
+          }
+          if (fullName && (!existingAuthUser.displayName || existingAuthUser.displayName === 'Operator')) {
+            updatePayload.displayName = fullName;
+          }
+          await firebaseAdmin.auth().updateUser(targetUid, updatePayload);
+        } catch (updateErr) {
+          console.warn('[verify-otp] Auth user password update note:', updateErr.message);
+        }
+      }
+    } else {
       try {
         await firebaseAdmin.auth().createUser({
           uid: targetUid,
           email: `${cleanPhone}@harvester.app`,
-          displayName: fullName || (existingUserData?.name || 'Operator')
+          displayName: fullName || (existingUserData?.name || 'Operator'),
+          ...(cleanPasscode ? { password: cleanPasscode } : {})
         });
       } catch (createErr) {
         console.warn('[verify-otp] Auth user auto-create note:', createErr.message);

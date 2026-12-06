@@ -119,6 +119,9 @@ export class AuthPageComponent implements OnDestroy {
   signupBusinessNameTouched = signal(false);
   signupPhone = signal('');
   signupPhoneTouched = signal(false);
+  signupPasscode = signal('');
+  signupPasscodeTouched = signal(false);
+  hideSignupPasscode = signal(true);
   signupAgreeTerms = signal(false);
   signupOtpSent = signal(false);
   signupOtp = signal('');
@@ -223,6 +226,28 @@ export class AuthPageComponent implements OnDestroy {
       clean !== '0123456789';
   });
 
+  signupPasscodeError = computed(() => {
+    const raw = this.signupPasscode();
+    const isHi = this.translationService.getCurrentLanguage() === 'hi';
+    const clean = (raw || '').replace(/\D/g, '');
+    if (!clean) {
+      return this.signupPasscodeTouched()
+        ? (isHi ? '6 अंकों का पासकोड आवश्यक है' : '6-digit passcode is required')
+        : null;
+    }
+    if (clean.length !== 6) {
+      return isHi
+        ? `पासकोड ठीक 6 अंकों का होना चाहिए (अभी: ${clean.length}/6)`
+        : `Passcode must be exactly 6 digits (${clean.length}/6)`;
+    }
+    return null;
+  });
+
+  isSignupPasscodeValid = computed(() => {
+    const clean = (this.signupPasscode() || '').replace(/\D/g, '');
+    return /^\d{6}$/.test(clean);
+  });
+
   loginCountdownDisplay = computed(() => {
     const count = this.loginCountdown();
     const mins = Math.floor(count / 60);
@@ -273,7 +298,7 @@ export class AuthPageComponent implements OnDestroy {
           }
         ]
       ],
-      password: ['', [Validators.required, Validators.minLength(6)]]
+      password: ['', [Validators.required, Validators.pattern(/^\d{6}$/)]]
     });
   }
 
@@ -304,12 +329,35 @@ export class AuthPageComponent implements OnDestroy {
     this.signupPhoneTouched.set(true);
   }
 
+  onSignupPasscodeInput(event: Event): void {
+    const input = event.target as HTMLInputElement;
+    const clean = String(input?.value || '').replace(/\D/g, '').slice(0, 6);
+    if (input && input.value !== clean) {
+      input.value = clean;
+    }
+    this.signupPasscode.set(clean);
+    this.signupPasscodeTouched.set(true);
+  }
+
   onPasswordPhoneInput(event: Event): void {
     const input = event.target as HTMLInputElement;
     if (input) {
       const clean = input.value.replace(/\D/g, '').slice(0, 10);
       input.value = clean;
       this.passwordLoginForm.get('phone')?.setValue(clean);
+    }
+  }
+
+  onLoginPasscodeInput(event: Event): void {
+    const input = event.target as HTMLInputElement;
+    if (input) {
+      const clean = input.value.replace(/\D/g, '').slice(0, 6);
+      if (input.value !== clean) {
+        input.value = clean;
+      }
+      const ctrl = this.passwordLoginForm.get('password');
+      ctrl?.setValue(clean);
+      ctrl?.markAsDirty();
     }
   }
 
@@ -422,6 +470,7 @@ export class AuthPageComponent implements OnDestroy {
     this.signupNameTouched.set(true);
     this.signupBusinessNameTouched.set(true);
     this.signupPhoneTouched.set(true);
+    this.signupPasscodeTouched.set(true);
 
     if (!this.isSignupNameValid()) {
       const err = this.signupNameError();
@@ -438,6 +487,12 @@ export class AuthPageComponent implements OnDestroy {
     if (!this.isSignupPhoneValid()) {
       const err = this.signupPhoneError();
       this.toastService.warning(err || this.translationService.get('auth.phoneInvalid'));
+      return;
+    }
+
+    if (!this.isSignupPasscodeValid()) {
+      const err = this.signupPasscodeError();
+      this.toastService.warning(err || this.translationService.get('auth.passwordRequired'));
       return;
     }
 
@@ -500,7 +555,13 @@ export class AuthPageComponent implements OnDestroy {
     const cleanName = String(this.signupName() || '').trim();
     const cleanBusinessName = String(this.signupBusinessName() || '').trim();
     const cleanPhone = String(this.signupPhone() || '').replace(/\D/g, '').slice(-10);
+    const cleanPasscode = String(this.signupPasscode() || '').replace(/\D/g, '');
     const cleanOtp = String(this.signupOtp() || '').trim();
+
+    if (!/^\d{6}$/.test(cleanPasscode)) {
+      this.toastService.warning(this.translationService.get('auth.passwordMinLength'));
+      return;
+    }
 
     if (cleanOtp.length !== 6) {
       this.toastService.warning(this.translationService.get('auth.enterOtp6Digit'));
@@ -510,7 +571,7 @@ export class AuthPageComponent implements OnDestroy {
     this.signupLoading.set(true);
     this.loaderService.show();
     try {
-      const isSuccess = await this.otpService.verifyOtpAndLogin(cleanPhone, cleanOtp, cleanName);
+      const isSuccess = await this.otpService.verifyOtpAndLogin(cleanPhone, cleanOtp, cleanName, cleanPasscode);
       if (isSuccess) {
         this.clearSignupTimers();
         const currentUser = this.authService.getCurrentUser();
@@ -520,6 +581,7 @@ export class AuthPageComponent implements OnDestroy {
           });
           await this.userService.loadUserProfile(currentUser.uid, cleanPhone);
         }
+        this.signupPasscode.set('');
         this.toastService.success('Account created successfully');
         await this.router.navigate(['/dashboard']);
         setTimeout(() => this.loaderService.hide(), 800);
@@ -544,11 +606,17 @@ export class AuthPageComponent implements OnDestroy {
   }
 
   // ==========================================
-  // PASSWORD LOGIN (Fallback / Optional)
+  // PASSCODE LOGIN (No OTP Needed)
   // ==========================================
   async onPasswordLogin(): Promise<void> {
+    this.passwordLoginForm.markAllAsTouched();
     if (this.passwordLoginForm.invalid) {
-      this.toastService.warning('Please enter valid phone and password');
+      const isHi = this.translationService.getCurrentLanguage() === 'hi';
+      this.toastService.warning(
+        isHi
+          ? 'कृपया मान्य 10-अंकीय मोबाइल नंबर और 6 अंकों का पासकोड दर्ज करें'
+          : 'Please enter a valid 10-digit mobile number and 6-digit passcode'
+      );
       return;
     }
 
@@ -556,15 +624,33 @@ export class AuthPageComponent implements OnDestroy {
     try {
       const { phone, password } = this.passwordLoginForm.value;
       const cleanPhone = String(phone).replace(/\D/g, '').slice(-10);
-      const user = await this.authService.login(cleanPhone, password);
-      await this.userService.loadUserProfile(user.uid);
-      await this.userService.updateLastLogin(user.uid);
-      this.toastService.success('Login successful');
+      const cleanPasscode = String(password).replace(/\D/g, '').slice(0, 6);
+      const user = await this.authService.login(cleanPhone, cleanPasscode);
+      await this.userService.loadUserProfile(user.uid, cleanPhone);
+      await this.userService.updateLastLogin(user.uid).catch(() => {});
+      this.toastService.success(this.translationService.get('auth.welcomeBack'));
       await this.router.navigate(['/dashboard']);
     } catch (err: any) {
-      this.toastService.error(err?.message || 'Login failed');
+      const isHi = this.translationService.getCurrentLanguage() === 'hi';
+      const code = err?.code || '';
+      let msg = err?.message || 'Login failed';
+      if (
+        code === 'auth/invalid-credential' ||
+        code === 'auth/wrong-password' ||
+        code === 'auth/user-not-found'
+      ) {
+        msg = isHi
+          ? 'मोबाइल नंबर या 6-अंकीय पासकोड गलत है। यदि पासकोड सेट नहीं है, तो WhatsApp OTP से लॉगिन करें।'
+          : 'Incorrect mobile number or 6-digit passcode. If no passcode is set yet, please login via WhatsApp OTP.';
+      } else if (code === 'auth/too-many-requests') {
+        msg = isHi
+          ? 'कई बार गलत प्रयास हुए। कृपया थोड़ी देर बाद प्रयास करें या WhatsApp OTP से लॉगिन करें।'
+          : 'Too many failed attempts. Please try again later or login with WhatsApp OTP.';
+      }
+      this.toastService.error(msg);
     } finally {
       this.loaderService.hide();
+      this.cdr.markForCheck();
     }
   }
 
@@ -664,12 +750,18 @@ export class AuthPageComponent implements OnDestroy {
       this.signupNameTouched.set(false);
       this.signupBusinessNameTouched.set(false);
       this.signupPhoneTouched.set(false);
+      this.signupPasscode.set('');
+      this.signupPasscodeTouched.set(false);
+      this.hideSignupPasscode.set(true);
       this.clearSignupTimers();
     } else {
       this.loginPhoneTouched.set(false);
       this.signupNameTouched.set(false);
       this.signupBusinessNameTouched.set(false);
       this.signupPhoneTouched.set(false);
+      this.signupPasscode.set('');
+      this.signupPasscodeTouched.set(false);
+      this.hideSignupPasscode.set(true);
       this.clearLoginTimers();
       this.clearSignupTimers();
     }

@@ -85,9 +85,15 @@ export class OtpService {
    * using signInWithCustomToken from Firebase Auth (which persists JWT + Refresh Token).
    * Returns true on success, or throws/returns false on failure.
    */
-  async verifyOtpAndLogin(phoneNumber: string, otp: string, fullName?: string): Promise<boolean> {
+  async verifyOtpAndLogin(
+    phoneNumber: string,
+    otp: string,
+    fullName?: string,
+    passcode?: string
+  ): Promise<boolean> {
     const cleanPhone = String(phoneNumber).replace(/\D/g, '').slice(-10);
     const cleanOtp = String(otp).trim();
+    const cleanPasscode = passcode !== undefined ? String(passcode).replace(/\D/g, '') : undefined;
 
     if (cleanPhone.length !== 10) {
       throw new Error('Please enter a valid 10-digit phone number.');
@@ -97,12 +103,17 @@ export class OtpService {
       throw new Error('Please enter the complete 6-digit OTP.');
     }
 
+    if (cleanPasscode !== undefined && !/^\d{6}$/.test(cleanPasscode)) {
+      throw new Error('Passcode must be exactly 6 digits.');
+    }
+
     try {
       const response = await firstValueFrom(
         this.http.post<VerifyOtpResponse>(`${BASE_URL}/api/verify-otp`, {
           phoneNumber: cleanPhone,
           otp: cleanOtp,
-          fullName: fullName ? fullName.trim() : undefined
+          fullName: fullName ? fullName.trim() : undefined,
+          ...(cleanPasscode ? { passcode: cleanPasscode } : {})
         })
       );
 

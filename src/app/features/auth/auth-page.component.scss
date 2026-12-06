@@ -1379,3 +1379,9 @@ $whatsapp-hover: #1EBE5D;
         color: $primary-dark;
     }
 }
+
+.auth-page .mat-mdc-input-element.passcode-masked {
+    -webkit-text-security: disc;
+    letter-spacing: 3px;
+}
+
