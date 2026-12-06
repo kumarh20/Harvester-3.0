@@ -1,6 +1,5 @@
 import { Component, signal, computed, ViewEncapsulation, OnInit, NgZone } from '@angular/core';
 import { Router, RouterOutlet, NavigationEnd } from '@angular/router';
-import { CommonModule } from '@angular/common';
 import { MatIconModule } from '@angular/material/icon';
 import { filter } from 'rxjs/operators';
 import { ToastComponent } from './shared/components/toast/toast.component';
@@ -13,8 +12,10 @@ import { TranslationService } from './shared/services/translation.service';
 import { LanguageService } from './shared/services/language.service';
 import { ThemeService } from './shared/services/theme.service';
 import { FleetService } from './core/services/fleet.service';
+import { RemindersService } from './core/services/reminders.service';
+import { UserService } from './services/user/user-service';
+import { ToastService } from './shared/services/toast.service';
 import { Auth } from '@angular/fire/auth';
-import { IdleService } from './core/services/idle-service';
 import { observeAuthState } from './core/utils/firebase-auth.utils';
 
 interface NavItem {
@@ -26,7 +27,6 @@ interface NavItem {
 @Component({
   selector: 'app-root',
   imports: [
-    CommonModule,
     RouterOutlet,
     MatIconModule,
     ToastComponent,
@@ -40,8 +40,7 @@ interface NavItem {
 })
 export class App implements OnInit {
   protected activeRoute = signal('/dashboard');
-  protected currentTab = signal('dashboard');
-  protected isDarkTheme = signal(false);
+  protected isRespondingCollabInvite = signal(false);
 
   // Navigation items - arranged: Home, Records, Center Add (+), Reminders, Settings
   // Display will use translations via getNavLabel()
@@ -58,11 +57,13 @@ export class App implements OnInit {
     private router: Router,
     public recordsService: RecordsService,
     public fleetService: FleetService,
+    private remindersService: RemindersService,
+    private userService: UserService,
+    private toastService: ToastService,
     private notificationService: NotificationService,
     public translationService: TranslationService,
     private languageService: LanguageService,
     public themeService: ThemeService,
-    private idleService: IdleService,
     private ngZone: NgZone
   ) {
     this.router.events
@@ -85,29 +86,61 @@ export class App implements OnInit {
       // Run inside Angular zone for proper change detection on Safari/iOS
       this.ngZone.run(() => {
         if (user) {
-          // ✅ Firebase ke paas valid session hai
-          this.idleService.startWatching();
-          // First hydrate fleet context & start real-time sync for collaborator/owner
-          this.fleetService.loadFleetContext().then(() => {
-            // Evaluate settlement dates and cutting reminders due today and trigger system notifications
-            return this.recordsService.loadRecords();
-          }).then(() => {
-            this.notificationService.checkAllDailyReminders();
-          }).catch(() => {});
+          const fallbackPhone = user.uid?.startsWith('phone_')
+            ? user.uid.replace('phone_', '')
+            : (user.phoneNumber || (user.email?.includes('@harvester.app') ? user.email.split('@')[0] : undefined));
+
+          this.userService.loadUserProfile(user.uid, fallbackPhone || undefined)
+            .catch(() => null)
+            .then(() => this.fleetService.loadFleetContext())
+            .then(() => Promise.all([
+              this.recordsService.loadRecords(),
+              this.remindersService.loadReminders(true)
+            ]))
+            .then(() => {
+              this.notificationService.checkAllDailyReminders();
+            })
+            .catch(() => {});
           this.router.navigate(['/dashboard']);
         } else {
-          // ❌ User login nahi hai
           this.router.navigate(['/auth']);
         }
       });
     });
   }
 
-  /** Handle collaborator acknowledging fleet addition pop-up */
-  async onAcknowledgeCollaboratorJoin(): Promise<void> {
-    await this.fleetService.acknowledgeCollaboratorJoin();
-    // Refresh records to load full owner cutting entries immediately
-    await this.recordsService.loadRecords();
+  /** Collaborator accepts team collaboration invitation */
+  async onAcceptCollaborationInvite(): Promise<void> {
+    if (this.isRespondingCollabInvite()) return;
+    this.isRespondingCollabInvite.set(true);
+    try {
+      await this.fleetService.acceptCollaborationInvite();
+      await Promise.all([
+        this.recordsService.loadRecords(),
+        this.remindersService.loadReminders(true)
+      ]);
+      const msg = this.translationService.getCurrentLanguage() === 'hi'
+        ? 'टीम सहयोग स्वीकार हो गया! अब आप टीम के साथ काम कर सकते हैं।'
+        : 'Team collaboration accepted! You are now connected to the team.';
+      this.toastService.success(msg);
+    } finally {
+      this.isRespondingCollabInvite.set(false);
+    }
+  }
+
+  /** Collaborator declines team collaboration invitation */
+  async onDeclineCollaborationInvite(): Promise<void> {
+    if (this.isRespondingCollabInvite()) return;
+    this.isRespondingCollabInvite.set(true);
+    try {
+      await this.fleetService.declineCollaborationInvite();
+      const msg = this.translationService.getCurrentLanguage() === 'hi'
+        ? 'टीम सहयोग अनुरोध अस्वीकार कर दिया गया।'
+        : 'Team collaboration request declined.';
+      this.toastService.info(msg);
+    } finally {
+      this.isRespondingCollabInvite.set(false);
+    }
   }
 
   onNavChange(route: string): void {
@@ -115,59 +148,8 @@ export class App implements OnInit {
   }
 
 
-  switchTab(tabName: string): void {
-    this.currentTab.set(tabName);
-    let route = '/';
-
-    switch(tabName) {
-      case 'add-new':
-      case 'entry':
-        route = '/add-new';
-        break;
-      case 'records':
-        route = '/records';
-        break;
-      case 'reminders':
-        route = '/reminders';
-        break;
-      case 'dashboard':
-      case 'summary':
-        route = '/dashboard';
-        break;
-      case 'settings':
-        route = '/settings';
-        break;
-      case 'profile':
-        route = '/profile';
-        break;
-      case 'more':
-        route = '/settings';
-        break;
-    }
-
-    this.router.navigate([route]);
-  }
-
   toggleTheme(): void {
     this.themeService.toggleTheme();
-  }
-
-  /**
-   * Get total balance from all records
-   */
-  getTotalBalance(): string {
-    const records = this.recordsService.getAllRecords();
-    const total = records.reduce((sum, record) => {
-      return sum + (record.totalPayment || 0);
-    }, 0);
-
-    const currentLang = this.languageService.getCurrentLanguage();
-    const locale = currentLang === 'hi' ? 'hi-IN' : 'en-IN';
-    return new Intl.NumberFormat(locale, {
-      style: 'currency',
-      currency: 'INR',
-      maximumFractionDigits: 0
-    }).format(total);
   }
 
   /**
@@ -207,7 +189,7 @@ export class App implements OnInit {
 
   showNavigation = computed(() => {
     const route = this.activeRoute();
-    return !(route.includes('auth') || route.includes('whatsapp-login'));
+    return !route.includes('auth');
   });
 
   /**
@@ -220,8 +202,4 @@ export class App implements OnInit {
       label: this.getNavLabel(item.label)
     }));
   });
-
-  getNavItemsWithTranslations() {
-    return this.navItemsWithTranslations();
-  }
 }

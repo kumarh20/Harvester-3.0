@@ -1,14 +1,9 @@
 import { Component, OnInit, signal, computed, ViewEncapsulation } from '@angular/core';
-import { CommonModule } from '@angular/common';
-import { FormBuilder, FormGroup, ReactiveFormsModule, Validators, FormsModule } from '@angular/forms';
-import { ActivatedRoute, Router, RouterModule } from '@angular/router';
-import { MatCardModule } from '@angular/material/card';
+import { FormBuilder, FormGroup, ReactiveFormsModule, Validators } from '@angular/forms';
+import { ActivatedRoute, Router } from '@angular/router';
 import { MatFormFieldModule } from '@angular/material/form-field';
 import { MatInputModule } from '@angular/material/input';
 import { MatButtonModule } from '@angular/material/button';
-import { MatDatepickerModule } from '@angular/material/datepicker';
-import { MatNativeDateModule, DateAdapter, MAT_DATE_FORMATS, MAT_DATE_LOCALE } from '@angular/material/core';
-import { CustomDateAdapter, CUSTOM_DATE_FORMATS } from '../../core/adapters/custom-date-adapter';
 import { MatIconModule } from '@angular/material/icon';
 import { MatProgressSpinnerModule } from '@angular/material/progress-spinner';
 import { MatSelectModule } from '@angular/material/select';
@@ -21,7 +16,6 @@ import { NotificationService } from '../../core/services/notification.service';
 import { ToastService } from '../../shared/services/toast.service';
 import { DialogService } from '../../shared/services/dialog.service';
 import { TranslationService } from '../../shared/services/translation.service';
-import { LanguageService } from '../../shared/services/language.service';
 import { LandMeasurementComponent } from '../land-measurement/land-measurement.component';
 import { DateTimePickerDialogComponent, DateTimePickerResult } from '../../shared/components/date-time-picker-dialog/date-time-picker-dialog.component';
 import { AppNavigationService } from '../../core/services/app-navigation.service';
@@ -29,25 +23,19 @@ import { SeasonService } from '../../core/services/season.service';
 import { UiPreferencesService } from '../../core/services/ui-preferences.service';
 import { ReminderSkeletonComponent } from '../../shared/components/skeleton/reminder-skeleton/reminder-skeleton.component';
 import { FilterDrawerComponent } from '../../shared/components/filter-drawer/filter-drawer.component';
+import { FleetService } from '../../core/services/fleet.service';
 import { formatIndianCurrency } from '../../core/utils/number.utils';
 import { formatDateDisplay } from '../../core/utils/date.utils';
 import { ReminderTabFilter } from './reminders.interface';
-import { REMINDERS_CONSTANTS } from './reminders.constants';
 
 @Component({
   selector: 'app-reminders',
   standalone: true,
   imports: [
-    CommonModule,
     ReactiveFormsModule,
-    FormsModule,
-    RouterModule,
-    MatCardModule,
     MatFormFieldModule,
     MatInputModule,
     MatButtonModule,
-    MatDatepickerModule,
-    MatNativeDateModule,
     MatIconModule,
     MatProgressSpinnerModule,
     MatSelectModule,
@@ -55,11 +43,6 @@ import { REMINDERS_CONSTANTS } from './reminders.constants';
     MatDialogModule,
     ReminderSkeletonComponent,
     FilterDrawerComponent
-  ],
-  providers: [
-    { provide: DateAdapter, useClass: CustomDateAdapter },
-    { provide: MAT_DATE_FORMATS, useValue: CUSTOM_DATE_FORMATS },
-    { provide: MAT_DATE_LOCALE, useValue: 'en-GB' }
   ],
   templateUrl: './reminders.component.html',
   styleUrl: './reminders.component.scss',
@@ -88,6 +71,10 @@ export class RemindersComponent implements OnInit {
   selectedDateFilter = signal<string>('all');
   selectedSeasonFilter = signal<string>('all');
   selectedHarvesterFilter = signal<string>('all');
+  selectedTeamFilter = signal<string>('all');
+
+  // Locked harvester check for collaborators with an assigned machine
+  isHarvesterLocked = computed(() => this.fleetService.hasAssignedHarvesterLock());
 
   // Filter Drawer State
   isFilterPanelOpen = signal<boolean>(false);
@@ -114,6 +101,10 @@ export class RemindersComponent implements OnInit {
   reminderHarvesterQuery = signal<string>('');
 
   filteredReminderHarvesters = computed(() => {
+    if (this.isHarvesterLocked()) {
+      const assigned = this.fleetService.assignedHarvester().trim();
+      return assigned ? [assigned] : [];
+    }
     const list = this.harvesterService.harvesters();
     const query = this.reminderHarvesterQuery().trim().toLowerCase();
     if (!query) return list;
@@ -122,15 +113,18 @@ export class RemindersComponent implements OnInit {
   });
 
   onReminderHarvesterInput(event: Event): void {
+    if (this.isHarvesterLocked()) return;
     const target = event.target as HTMLInputElement;
     this.reminderHarvesterQuery.set(target.value || '');
   }
 
   onReminderHarvesterFocus(): void {
+    if (this.isHarvesterLocked()) return;
     this.reminderHarvesterQuery.set('');
   }
 
   toggleReminderHarvesterPanel(trigger: MatAutocompleteTrigger): void {
+    if (this.isHarvesterLocked()) return;
     if (trigger.panelOpen) {
       trigger.closePanel();
     } else {
@@ -140,6 +134,7 @@ export class RemindersComponent implements OnInit {
   }
 
   onReminderHarvesterOptionSelected(event: MatAutocompleteSelectedEvent): void {
+    if (this.isHarvesterLocked()) return;
     this.bookingForm.patchValue({ harvester: event.option.value });
     this.reminderHarvesterQuery.set('');
   }
@@ -157,9 +152,9 @@ export class RemindersComponent implements OnInit {
     private route: ActivatedRoute,
     public router: Router,
     public translationService: TranslationService,
-    private languageService: LanguageService,
     private dialog: MatDialog,
-    public appNavigationService: AppNavigationService
+    public appNavigationService: AppNavigationService,
+    public fleetService: FleetService
   ) {
     this.initializeForm();
   }
@@ -167,14 +162,6 @@ export class RemindersComponent implements OnInit {
   goBack(): void {
     this.appNavigationService.back('/dashboard');
   }
-
-  selectedHour = signal<string>('08');
-  selectedMinute = signal<string>('00');
-  selectedPeriod = signal<string>('AM');
-  activeTimeView = signal<'none' | 'hours' | 'minutes'>('none');
-
-  readonly hoursList = ['01', '02', '03', '04', '05', '06', '07', '08', '09', '10', '11', '12'];
-  readonly minutesList = ['00', '05', '10', '15', '20', '25', '30', '35', '40', '45', '50', '55'];
 
   bookingDateTimeDisplay = signal<string>('');
 
@@ -237,138 +224,6 @@ export class RemindersComponent implements OnInit {
     });
   }
 
-  openCalendarFilter(): void {
-    const dialogRef = this.dialog.open(DateTimePickerDialogComponent, {
-      panelClass: 'kendo-dtp-dialog-panel',
-      data: {
-        initialDate: new Date(),
-        mode: 'date',
-        title: this.isHindi() ? 'तारीख अनुसार फ़िल्टर' : 'Filter by Date'
-      }
-    });
-
-    dialogRef.afterClosed().subscribe((result: DateTimePickerResult | null) => {
-      if (result) {
-        this.onCustomDateSelected(result.date);
-      }
-    });
-  }
-
-  onReminderPickerOpened(): void {
-    this.activeTimeView.set('none');
-    const currentTime = this.bookingForm.get('scheduledTime')?.value || '08:00';
-    this.parseAndSetReminderTime(currentTime);
-  }
-
-  toggleTimeView(view: 'hours' | 'minutes'): void {
-    if (this.activeTimeView() === view) {
-      this.activeTimeView.set('none');
-    } else {
-      this.activeTimeView.set(view);
-    }
-  }
-
-  selectHour(hour: string, event?: Event): void {
-    if (event) {
-      event.stopPropagation();
-      event.preventDefault();
-    }
-    this.selectedHour.set(hour);
-    this.activeTimeView.set('minutes');
-  }
-
-  selectMinute(minute: string, event?: Event): void {
-    if (event) {
-      event.stopPropagation();
-      event.preventDefault();
-    }
-    this.selectedMinute.set(minute);
-    this.activeTimeView.set('none');
-  }
-
-  closeTimeView(event?: Event): void {
-    if (event) {
-      event.stopPropagation();
-      event.preventDefault();
-    }
-    this.activeTimeView.set('none');
-  }
-
-  parseAndSetReminderTime(timeStr: string): void {
-    if (!timeStr) return;
-    const [hStr, mStr] = timeStr.split(':');
-    let h = parseInt(hStr, 10) || 0;
-    const period = h >= 12 ? 'PM' : 'AM';
-    h = h % 12;
-    h = h ? h : 12;
-    this.selectedHour.set(String(h).padStart(2, '0'));
-    
-    const rawMin = parseInt(mStr, 10) || 0;
-    const minPadded = String(rawMin).padStart(2, '0');
-    this.selectedMinute.set(this.minutesList.includes(minPadded) ? minPadded : String(Math.round(rawMin / 5) * 5 % 60).padStart(2, '0'));
-    this.selectedPeriod.set(period);
-  }
-
-  setReminderNow(): void {
-    const now = new Date();
-    const h = String(now.getHours()).padStart(2, '0');
-    const m = String(now.getMinutes()).padStart(2, '0');
-    this.parseAndSetReminderTime(`${h}:${m}`);
-  }
-
-  setReminderPeriod(period: string): void {
-    this.selectedPeriod.set(period);
-  }
-
-  onReminderHourChange(event: Event): void {
-    const val = (event.target as HTMLSelectElement).value;
-    if (val) this.selectedHour.set(val);
-  }
-
-  onReminderMinuteChange(event: Event): void {
-    const val = (event.target as HTMLSelectElement).value;
-    if (val) this.selectedMinute.set(val);
-  }
-
-  getFormattedReminder24hTime(): string {
-    let h = parseInt(this.selectedHour(), 10) || 0;
-    const m = this.selectedMinute() || '00';
-    const isPM = this.selectedPeriod() === 'PM';
-    if (isPM && h < 12) h += 12;
-    if (!isPM && h === 12) h = 0;
-    return `${String(h).padStart(2, '0')}:${m}`;
-  }
-
-  confirmReminderDateTimeSelection(picker: any): void {
-    let baseDate: Date;
-    if (picker && picker._pendingSelection) {
-      baseDate = new Date(picker._pendingSelection);
-    } else {
-      const formDate = this.bookingForm.get('scheduledDate')?.value;
-      baseDate = formDate instanceof Date && !isNaN(formDate.getTime()) ? new Date(formDate) : new Date();
-    }
-
-    const time = this.getFormattedReminder24hTime();
-    const [hStr, mStr] = time.split(':');
-    const hours = parseInt(hStr, 10) || 0;
-    const minutes = parseInt(mStr, 10) || 0;
-
-    baseDate.setHours(hours, minutes, 0, 0);
-    (baseDate as any).hasTime = true;
-    (baseDate as any).timeString = time;
-
-    this.bookingForm.patchValue({
-      scheduledDate: baseDate,
-      scheduledTime: time
-    });
-    this.bookingForm.get('scheduledDate')?.markAsDirty();
-    this.bookingForm.get('scheduledDate')?.markAsTouched();
-
-    if (picker) {
-      picker.close();
-    }
-  }
-
   toggleReminderExpand(id: string): void {
     this.expandedReminderId.set(this.expandedReminderId() === id ? null : id);
   }
@@ -397,6 +252,11 @@ export class RemindersComponent implements OnInit {
 
     // Default harvester is 'all' as requested
     this.selectedHarvesterFilter.set('all');
+
+    // Enforce locked assigned harvester for collaborators if applicable
+    if (this.isHarvesterLocked() && !this.isEditMode()) {
+      this.bookingForm.patchValue({ harvester: this.fleetService.assignedHarvester() });
+    }
 
     // Check query params
     this.route.queryParams.subscribe(params => {
@@ -558,18 +418,26 @@ export class RemindersComponent implements OnInit {
     if (this.selectedDateFilter() !== 'all') count++;
     if (this.selectedSeasonFilter() !== 'all') count++;
     if (this.selectedHarvesterFilter() !== 'all') count++;
+    if (this.selectedTeamFilter() !== 'all') count++;
     return count;
+  });
+
+  // Team-scoped reminders base (used across list, badges & drawer counts)
+  teamScopedReminders = computed(() => {
+    const scope = this.selectedTeamFilter();
+    return this.remindersService.reminders().filter(
+      r => r.status !== 'cancelled' && this.fleetService.matchesTeamScopeFilter(r, scope)
+    );
   });
 
   // Filtered Reminders
   filteredReminders = computed(() => {
-    const all = this.remindersService.reminders();
     const query = this.searchQuery().trim().toLowerCase();
     const dateFilter = this.selectedDateFilter();
     const seasonFilter = this.selectedSeasonFilter();
     const harvesterFilter = this.selectedHarvesterFilter();
 
-    let list = all.filter(r => r.status !== 'cancelled');
+    let list = this.teamScopedReminders();
 
     // Filter by Harvester
     if (harvesterFilter !== 'all') {
@@ -673,7 +541,7 @@ export class RemindersComponent implements OnInit {
 
   // Reminders by date for drawer count badge
   remindersByDate = computed(() => {
-    const all = this.remindersService.reminders().filter(r => r.status !== 'cancelled');
+    const all = this.teamScopedReminders();
     const dateFilter = this.selectedDateFilter();
     if (dateFilter === 'all') return all;
     const today = new Date();
@@ -705,9 +573,9 @@ export class RemindersComponent implements OnInit {
   });
 
   // Summary counts
-  allCount = computed(() => this.remindersService.reminders().filter(r => r.status !== 'cancelled').length);
-  todayCount = computed(() => this.remindersService.reminders().filter(r => r.status !== 'cancelled' && this.remindersService.isToday(r.scheduledDate)).length);
-  tomorrowCount = computed(() => this.remindersService.reminders().filter(r => r.status !== 'cancelled' && this.remindersService.isTomorrow(r.scheduledDate)).length);
+  allCount = computed(() => this.teamScopedReminders().length);
+  todayCount = computed(() => this.teamScopedReminders().filter(r => this.remindersService.isToday(r.scheduledDate)).length);
+  tomorrowCount = computed(() => this.teamScopedReminders().filter(r => this.remindersService.isTomorrow(r.scheduledDate)).length);
   weekCount = computed(() => {
     const today = new Date();
     today.setHours(0, 0, 0, 0);
@@ -719,8 +587,7 @@ export class RemindersComponent implements OnInit {
     endOfWeek.setDate(endOfWeek.getDate() + 6);
     endOfWeek.setHours(23, 59, 59, 999);
 
-    return this.remindersService.reminders().filter(r => {
-      if (r.status === 'cancelled') return false;
+    return this.teamScopedReminders().filter(r => {
       const d = this.remindersService.parseDate(r.scheduledDate);
       return d && d >= startOfWeek && d <= endOfWeek;
     }).length;
@@ -730,8 +597,7 @@ export class RemindersComponent implements OnInit {
     const startOfMonth = new Date(today.getFullYear(), today.getMonth(), 1);
     const endOfMonth = new Date(today.getFullYear(), today.getMonth() + 1, 0, 23, 59, 59, 999);
 
-    return this.remindersService.reminders().filter(r => {
-      if (r.status === 'cancelled') return false;
+    return this.teamScopedReminders().filter(r => {
       const d = this.remindersService.parseDate(r.scheduledDate);
       return d && d >= startOfMonth && d <= endOfMonth;
     }).length;
@@ -778,9 +644,26 @@ export class RemindersComponent implements OnInit {
     return filter;
   }
 
+  selectTeamOption(option: string): void {
+    this.selectedTeamFilter.set(option || 'all');
+  }
+
+  getSelectedTeamFilterLabel(): string {
+    const isHi = this.translationService.getCurrentLanguage() === 'hi';
+    const val = this.selectedTeamFilter();
+    if (!val || val === 'all') {
+      return isHi ? 'सबके डेटा (टीम)' : 'All Team Data';
+    }
+    if (val === 'mine') {
+      return isHi ? 'सिर्फ मेरा डेटा' : 'My Data Only';
+    }
+    const member = this.fleetService.teamFilterMembers().find(m => m.id === val);
+    return member ? member.label : (isHi ? 'टीम सदस्य' : 'Team Member');
+  }
+
   getSeasonReminderCount(seasonId?: string): number {
     if (!seasonId) return 0;
-    const all = this.remindersService.reminders().filter(r => r.status !== 'cancelled');
+    const all = this.teamScopedReminders();
     if (seasonId === 'all') return all.length;
     return all.filter(r => {
       const s = this.seasonService.getSeasonForDate(r.scheduledDate);
@@ -789,7 +672,7 @@ export class RemindersComponent implements OnInit {
   }
 
   getHarvesterReminderCount(harvester: string): number {
-    const all = this.remindersService.reminders().filter(r => r.status !== 'cancelled');
+    const all = this.teamScopedReminders();
     if (harvester === 'all') return all.length;
     return all.filter(r => (r.harvester || '').trim().toLowerCase() === harvester.trim().toLowerCase()).length;
   }
@@ -903,6 +786,7 @@ export class RemindersComponent implements OnInit {
     this.selectedDateFilter.set('all');
     this.selectedSeasonFilter.set('all');
     this.selectedHarvesterFilter.set('all');
+    this.selectedTeamFilter.set('all');
     this.customSingleDate.set('');
     this.customStartDate.set('');
     this.customEndDate.set('');
@@ -921,7 +805,9 @@ export class RemindersComponent implements OnInit {
     this.isExistingFarmerLocked.set(false);
 
     const defaultRate = this.getDefaultRate();
-    const defaultHarvester = this.harvesterService.getDefaultHarvester();
+    const defaultHarvester = this.isHarvesterLocked()
+      ? this.fleetService.assignedHarvester()
+      : this.harvesterService.getDefaultHarvester();
     const now = new Date();
 
     this.landInAcresVal.set(1);
@@ -944,6 +830,15 @@ export class RemindersComponent implements OnInit {
   }
 
   openEditForm(reminder: Reminder): void {
+    if (!this.fleetService.canEditReminder(reminder)) {
+      const isHi = this.isHindi();
+      this.toastService.show(
+        isHi ? 'आप केवल अपनी बनाई गई बुकिंग को ही एडिट कर सकते हैं।' : 'You can only edit bookings created by yourself.',
+        'error'
+      );
+      return;
+    }
+
     this.isEditMode.set(true);
     this.editingReminderId.set(reminder.id);
     this.isExistingFarmerLocked.set(false);
@@ -1050,8 +945,22 @@ export class RemindersComponent implements OnInit {
       const rate = Number(val.ratePerAcre) || this.ratePerAcreVal() || 0;
       const total = Math.round(acres * rate);
 
-      const reminderHarvester = (val.harvester || '').trim() || this.harvesterService.getDefaultHarvester();
-      if (val.harvester && val.harvester.trim()) {
+      if (this.isEditMode() && this.editingReminderId()) {
+        const existing = this.remindersService.reminders().find(r => r.id === this.editingReminderId());
+        if (existing && !this.fleetService.canEditReminder(existing)) {
+          this.toastService.show(
+            this.isHindi() ? 'आप केवल अपनी बनाई गई बुकिंग को ही अपडेट कर सकते हैं।' : 'You can only update bookings created by yourself.',
+            'error'
+          );
+          this.isSubmitting.set(false);
+          return;
+        }
+      }
+
+      const reminderHarvester = (this.isHarvesterLocked() && !this.isEditMode())
+        ? this.fleetService.assignedHarvester().trim()
+        : ((val.harvester || '').trim() || this.harvesterService.getDefaultHarvester());
+      if (val.harvester && val.harvester.trim() && this.fleetService.isOwner()) {
         this.harvesterService.addHarvester(val.harvester.trim());
       }
 
@@ -1087,6 +996,14 @@ export class RemindersComponent implements OnInit {
   }
 
   deleteBooking(reminder: Reminder): void {
+    if (!this.fleetService.canDeleteReminder(reminder)) {
+      this.toastService.show(
+        this.isHindi() ? 'आप केवल अपनी बनाई गई बुकिंग को ही हटा सकते हैं।' : 'You can only delete bookings created by yourself.',
+        'error'
+      );
+      return;
+    }
+
     const isHi = this.translationService.getCurrentLanguage() === 'hi';
     const title = isHi ? 'रिमाइंडर हटाएं' : 'Delete Reminder';
     const msg = isHi 
@@ -1111,6 +1028,13 @@ export class RemindersComponent implements OnInit {
   // ====================================================
 
   promptMoveToRecord(reminder: Reminder): void {
+    if (!this.fleetService.canEditReminder(reminder)) {
+      this.toastService.show(
+        this.isHindi() ? 'आप केवल अपनी बनाई गई बुकिंग को ही रिकॉर्ड में बदल सकते हैं।' : 'You can only convert bookings created by yourself.',
+        'error'
+      );
+      return;
+    }
     this.pendingMoveReminder.set(reminder);
   }
 
@@ -1122,6 +1046,7 @@ export class RemindersComponent implements OnInit {
    * Option 1: Edit & Add Record (Navigates to /add-new with prefilled data)
    */
   moveToRecordWithEdit(reminder: Reminder): void {
+    if (!this.fleetService.canEditReminder(reminder)) return;
     this.closeMovePrompt();
     
     // Convert reminder date to prefill parameter
@@ -1143,6 +1068,7 @@ export class RemindersComponent implements OnInit {
    * Option 2: Direct Move (Creates cutting record immediately)
    */
   async directMoveToRecord(reminder: Reminder): Promise<void> {
+    if (!this.fleetService.canEditReminder(reminder)) return;
     this.closeMovePrompt();
     const isHi = this.translationService.getCurrentLanguage() === 'hi';
 

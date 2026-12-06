@@ -137,6 +137,24 @@
       <div class="records-filter-action-row" id="dashboard-filter-action-row">
         <!-- Active Filter Indicator Chips on Left -->
         <div class="active-filter-chips-wrap">
+          <!-- Team Scope Chip -->
+          @if (fleetService.hasTeamCollaboration()) {
+            <button type="button"
+                    class="active-filter-chip"
+                    [class.chip-team-active]="selectedTeamFilter() !== 'all'"
+                    (click)="openFilterPanel()"
+                    id="dashboard-chip-team"
+                    [title]="translationService.getCurrentLanguage() === 'hi' ? 'टीम डेटा फ़िल्टर' : 'Team Data Filter'">
+              <mat-icon class="chip-icon">group</mat-icon>
+              <span class="chip-text">{{ getSelectedTeamFilterLabel() }}</span>
+              @if (selectedTeamFilter() !== 'all') {
+                <span class="chip-clear" (click)="$event.stopPropagation(); selectTeamOption('all')" aria-label="Clear team filter">
+                  <mat-icon>close</mat-icon>
+                </span>
+              }
+            </button>
+          }
+
           <!-- Date Chip -->
           <button type="button" class="active-filter-chip" (click)="openFilterPanel()" title="तारीख फ़िल्टर">
             <mat-icon class="chip-icon">calendar_today</mat-icon>
@@ -208,12 +226,17 @@
         [availableHarvesters]="availableHarvesters()"
         [harvesterBadgeCount]="getHarvesterRecordCount(selectedHarvesterFilter())"
         [showPaymentFilter]="false"
+        [showTeamFilter]="fleetService.hasTeamCollaboration()"
+        [selectedTeamFilter]="selectedTeamFilter()"
+        [teamBadgeCount]="teamScopedRecords().length"
+        [teamMembers]="fleetService.teamFilterMembers()"
         (close)="closeFilterPanel()"
         (apply)="applyFilterPanel()"
         (resetFilters)="resetAllFilters()"
         (dateFilterChange)="selectDateOption($event)"
         (seasonFilterChange)="selectSeasonOption($event)"
         (harvesterFilterChange)="selectHarvesterOption($event)"
+        (teamFilterChange)="selectTeamOption($event)"
         (customModeChange)="setCustomMode($event)"
         (customSingleDateChange)="customSingleDate.set($event)"
         (customStartDateChange)="customStartDate.set($event)"

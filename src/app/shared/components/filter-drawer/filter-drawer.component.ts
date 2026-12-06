@@ -8,6 +8,7 @@ import { Season } from '../../../core/models/season.model';
 import { HarvesterService } from '../../../core/services/harvester.service';
 import { DateTimePickerDialogComponent, DateTimePickerResult } from '../date-time-picker-dialog/date-time-picker-dialog.component';
 import { parseDate, formatDateDisplay, formatDateForInput } from '../../../core/utils/date.utils';
+import { TeamFilterMemberOption } from '../../../core/services/fleet.service';
 
 export type PaymentFilterOption = 'all' | 'completed' | 'pending';
 
@@ -106,6 +107,12 @@ export class FilterDrawerComponent implements AfterViewInit, OnDestroy {
   @Input() customPaymentStartDate = '';
   @Input() customPaymentEndDate = '';
 
+  // 6. Team Scope Filter (सबके डेटा vs मेरा डेटा - ONLY when team collaboration is active)
+  @Input() showTeamFilter = false;
+  @Input() selectedTeamFilter = 'all';
+  @Input() teamBadgeCount: number | null = null;
+  @Input() teamMembers: TeamFilterMemberOption[] = [];
+
   // Outputs
   @Output() close = new EventEmitter<void>();
   @Output() apply = new EventEmitter<void>();
@@ -115,6 +122,7 @@ export class FilterDrawerComponent implements AfterViewInit, OnDestroy {
   @Output() harvesterFilterChange = new EventEmitter<string>();
   @Output() paymentFilterChange = new EventEmitter<PaymentFilterOption>();
   @Output() paymentDateFilterChange = new EventEmitter<string>();
+  @Output() teamFilterChange = new EventEmitter<string>();
   @Output() customModeChange = new EventEmitter<'single' | 'range'>();
   @Output() customSingleDateChange = new EventEmitter<string>();
   @Output() customStartDateChange = new EventEmitter<string>();
@@ -125,14 +133,25 @@ export class FilterDrawerComponent implements AfterViewInit, OnDestroy {
   @Output() customPaymentEndDateChange = new EventEmitter<string>();
 
   // Accordion open states inside drawer
+  isDrawerTeamOpen = signal<boolean>(false);
   isDrawerDateOpen = signal<boolean>(false);
   isDrawerSeasonOpen = signal<boolean>(false);
   isDrawerHarvesterOpen = signal<boolean>(false);
   isDrawerPaymentOpen = signal<boolean>(false);
   isDrawerPaymentDateOpen = signal<boolean>(false);
 
+  toggleDrawerTeam(): void {
+    this.isDrawerTeamOpen.update(v => !v);
+    this.isDrawerDateOpen.set(false);
+    this.isDrawerSeasonOpen.set(false);
+    this.isDrawerHarvesterOpen.set(false);
+    this.isDrawerPaymentOpen.set(false);
+    this.isDrawerPaymentDateOpen.set(false);
+  }
+
   toggleDrawerDate(): void {
     this.isDrawerDateOpen.update(v => !v);
+    this.isDrawerTeamOpen.set(false);
     this.isDrawerSeasonOpen.set(false);
     this.isDrawerHarvesterOpen.set(false);
     this.isDrawerPaymentOpen.set(false);
@@ -141,6 +160,7 @@ export class FilterDrawerComponent implements AfterViewInit, OnDestroy {
 
   toggleDrawerSeason(): void {
     this.isDrawerSeasonOpen.update(v => !v);
+    this.isDrawerTeamOpen.set(false);
     this.isDrawerDateOpen.set(false);
     this.isDrawerHarvesterOpen.set(false);
     this.isDrawerPaymentOpen.set(false);
@@ -149,6 +169,7 @@ export class FilterDrawerComponent implements AfterViewInit, OnDestroy {
 
   toggleDrawerHarvester(): void {
     this.isDrawerHarvesterOpen.update(v => !v);
+    this.isDrawerTeamOpen.set(false);
     this.isDrawerDateOpen.set(false);
     this.isDrawerSeasonOpen.set(false);
     this.isDrawerPaymentOpen.set(false);
@@ -157,6 +178,7 @@ export class FilterDrawerComponent implements AfterViewInit, OnDestroy {
 
   toggleDrawerPayment(): void {
     this.isDrawerPaymentOpen.update(v => !v);
+    this.isDrawerTeamOpen.set(false);
     this.isDrawerDateOpen.set(false);
     this.isDrawerSeasonOpen.set(false);
     this.isDrawerHarvesterOpen.set(false);
@@ -165,6 +187,7 @@ export class FilterDrawerComponent implements AfterViewInit, OnDestroy {
 
   toggleDrawerPaymentDate(): void {
     this.isDrawerPaymentDateOpen.update(v => !v);
+    this.isDrawerTeamOpen.set(false);
     this.isDrawerDateOpen.set(false);
     this.isDrawerSeasonOpen.set(false);
     this.isDrawerHarvesterOpen.set(false);
@@ -172,6 +195,7 @@ export class FilterDrawerComponent implements AfterViewInit, OnDestroy {
   }
 
   closeAllDropdowns(): void {
+    this.isDrawerTeamOpen.set(false);
     this.isDrawerDateOpen.set(false);
     this.isDrawerSeasonOpen.set(false);
     this.isDrawerHarvesterOpen.set(false);
@@ -192,6 +216,12 @@ export class FilterDrawerComponent implements AfterViewInit, OnDestroy {
   onReset(): void {
     this.closeAllDropdowns();
     this.resetFilters.emit();
+  }
+
+  selectTeam(option: string): void {
+    this.selectedTeamFilter = option;
+    this.isDrawerTeamOpen.set(false);
+    this.teamFilterChange.emit(option);
   }
 
   selectDate(option: string): void {
@@ -235,6 +265,18 @@ export class FilterDrawerComponent implements AfterViewInit, OnDestroy {
   }
 
   // Label Helpers
+  getSelectedTeamFilterLabel(): string {
+    const isHi = this.translationService.getCurrentLanguage() === 'hi';
+    if (!this.selectedTeamFilter || this.selectedTeamFilter === 'all') {
+      return isHi ? 'सबके डेटा (पूरी टीम)' : 'All Team Data';
+    }
+    if (this.selectedTeamFilter === 'mine') {
+      return isHi ? 'सिर्फ मेरा डेटा' : 'My Data Only';
+    }
+    const found = (this.teamMembers || []).find(m => m.id === this.selectedTeamFilter);
+    return found ? found.label : (isHi ? 'टीम सदस्य' : 'Team Member');
+  }
+
   getSelectedDateFilterLabel(): string {
     const isHi = this.translationService.getCurrentLanguage() === 'hi';
     switch (this.selectedDateFilter) {

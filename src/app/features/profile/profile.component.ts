@@ -1,7 +1,4 @@
 import { Component, signal, ViewEncapsulation, OnInit, computed } from '@angular/core';
-import { CommonModule } from '@angular/common';
-import { MatCardModule } from '@angular/material/card';
-import { MatButtonModule } from '@angular/material/button';
 import { MatIconModule } from '@angular/material/icon';
 import { MatDialog, MatDialogModule } from '@angular/material/dialog';
 import { DialogService } from '../../shared/services/dialog.service';
@@ -23,9 +20,6 @@ import { AppNavigationService } from '../../core/services/app-navigation.service
   selector: 'app-profile',
   standalone: true,
   imports: [
-    CommonModule,
-    MatCardModule,
-    MatButtonModule,
     MatIconModule,
     MatDialogModule
   ],

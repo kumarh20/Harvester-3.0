@@ -120,6 +120,19 @@
                     <div class="records-filter-action-row kisan-filter-action-row" id="kisan-filter-action-row">
                         <!-- Left: Active Filter Chips -->
                         <div class="active-filter-chips-wrap" id="kisan-active-filter-chips">
+                            <!-- Team Scope Chip -->
+                            @if (fleetService.hasTeamCollaboration()) {
+                                <button type="button" class="active-filter-chip" [class.chip-team-active]="selectedTeamFilter() !== 'all'" (click)="openFilterPanel()" id="kisan-chip-team" [title]="translationService.getCurrentLanguage() === 'hi' ? 'टीम डेटा फ़िल्टर' : 'Team Data Filter'">
+                                    <mat-icon class="chip-icon">group</mat-icon>
+                                    <span class="chip-text">{{ getSelectedTeamFilterLabel() }}</span>
+                                    @if (selectedTeamFilter() !== 'all') {
+                                        <span class="chip-clear" (click)="$event.stopPropagation(); selectTeamOption('all')" aria-label="Clear team filter">
+                                            <mat-icon>close</mat-icon>
+                                        </span>
+                                    }
+                                </button>
+                            }
+
                             <!-- Date Chip -->
                             <button type="button" class="active-filter-chip" (click)="openFilterPanel()" id="kisan-chip-date">
                                 <mat-icon class="chip-icon">calendar_today</mat-icon>
@@ -204,14 +217,21 @@
                                                     <div class="rem-notes-text">📝 {{ rem.notes }}</div>
                                                 }
                                                 <div class="rem-actions-row">
-                                                    <button 
-                                                        type="button" 
-                                                        class="btn-kisan-convert-rem" 
-                                                        (click)="promptMoveReminderToRecord(rem)"
-                                                        [id]="'btn-kisan-convert-' + rem.id">
-                                                        <mat-icon>check_circle</mat-icon>
-                                                        <span>{{ translationService.get('reminders.moveToRecords') || 'रिकॉर्ड में बदलें' }}</span>
-                                                    </button>
+                                                    @if (fleetService.canEditReminder(rem)) {
+                                                        <button 
+                                                            type="button" 
+                                                            class="btn-kisan-convert-rem" 
+                                                            (click)="promptMoveReminderToRecord(rem)"
+                                                            [id]="'btn-kisan-convert-' + rem.id">
+                                                            <mat-icon>check_circle</mat-icon>
+                                                            <span>{{ translationService.get('reminders.moveToRecords') || 'रिकॉर्ड में बदलें' }}</span>
+                                                        </button>
+                                                    } @else {
+                                                        <div class="c-action-readonly-badge">
+                                                            <mat-icon>visibility</mat-icon>
+                                                            <span>{{ translationService.getCurrentLanguage() === 'hi' ? 'केवल देखें' : 'View Only' }}</span>
+                                                        </div>
+                                                    }
                                                 </div>
                                             </div>
                                         }
@@ -397,13 +417,20 @@
                                                     <span>{{ translationService.getCurrentLanguage() === 'hi' ? 'रसीद / ऑनलाइन बिल' : 'Receipt / Bill' }}</span>
                                                 </button>
                                                 @if (!cutting.markedAsPaid && cutting.pendingAmount > 0) {
-                                                    <button 
-                                                        type="button" 
-                                                        class="c-action-btn paid-btn" 
-                                                        (click)="markRecordAsPaid(cutting.id)">
-                                                        <mat-icon>task_alt</mat-icon>
-                                                        <span>{{ translationService.get('messages.markAsPaidButton') || 'चुकता दर्ज करें' }}</span>
-                                                    </button>
+                                                    @if (fleetService.canEditRecord(cutting)) {
+                                                        <button 
+                                                            type="button" 
+                                                            class="c-action-btn paid-btn" 
+                                                            (click)="markRecordAsPaid(cutting.id)">
+                                                            <mat-icon>task_alt</mat-icon>
+                                                            <span>{{ translationService.get('messages.markAsPaidButton') || 'चुकता दर्ज करें' }}</span>
+                                                        </button>
+                                                    } @else {
+                                                        <div class="c-action-readonly-badge">
+                                                            <mat-icon>pending</mat-icon>
+                                                            <span>{{ translationService.getCurrentLanguage() === 'hi' ? 'बाकी राशि' : 'Pending Due' }}</span>
+                                                        </div>
+                                                    }
                                                 } @else {
                                                     <div class="c-action-paid-badge">
                                                         <mat-icon>check_circle</mat-icon>
@@ -484,6 +511,17 @@
                 <div class="records-filter-action-row" id="records-filter-action-row">
                     <!-- Left: Active Filter Chips -->
                     <div class="active-filter-chips-wrap">
+                        @if (fleetService.hasTeamCollaboration()) {
+                            <button type="button" class="active-filter-chip" [class.chip-team-active]="selectedTeamFilter() !== 'all'" (click)="openFilterPanel()" id="records-chip-team" [title]="translationService.getCurrentLanguage() === 'hi' ? 'टीम डेटा फ़िल्टर' : 'Team Data Filter'">
+                                <mat-icon class="chip-icon">group</mat-icon>
+                                <span class="chip-text">{{ getSelectedTeamFilterLabel() }}</span>
+                                @if (selectedTeamFilter() !== 'all') {
+                                    <span class="chip-clear" (click)="$event.stopPropagation(); selectTeamOption('all')" aria-label="Clear team filter">
+                                        <mat-icon>close</mat-icon>
+                                    </span>
+                                }
+                            </button>
+                        }
                         <button type="button" class="active-filter-chip" (click)="openFilterPanel()" title="सीज़न फ़िल्टर बदलें">
                             <mat-icon class="chip-icon">grass</mat-icon>
                             <span class="chip-text">{{ getSelectedSeasonFilterLabel() }}</span>
@@ -665,6 +703,10 @@
         [customPaymentSingleDate]="customPaymentSingleDate()"
         [customPaymentStartDate]="customPaymentStartDate()"
         [customPaymentEndDate]="customPaymentEndDate()"
+        [showTeamFilter]="fleetService.hasTeamCollaboration()"
+        [selectedTeamFilter]="selectedTeamFilter()"
+        [teamBadgeCount]="teamScopedRecords().length"
+        [teamMembers]="fleetService.teamFilterMembers()"
         (close)="closeFilterPanel()"
         (apply)="applyFilterPanel()"
         (resetFilters)="resetAllFilters()"
@@ -673,6 +715,7 @@
         (harvesterFilterChange)="selectHarvesterRecordOption($event)"
         (paymentFilterChange)="selectPaymentOption($event)"
         (paymentDateFilterChange)="selectPaymentDateOption($event)"
+        (teamFilterChange)="selectTeamOption($event)"
         (customModeChange)="setCustomMode($event)"
         (customSingleDateChange)="customSingleDate.set($event)"
         (customStartDateChange)="customStartDate.set($event)"

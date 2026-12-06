@@ -2,13 +2,9 @@ import { Component, signal, computed, ViewEncapsulation, OnInit } from '@angular
 import { CommonModule } from '@angular/common';
 import { FormBuilder, FormGroup, ReactiveFormsModule, Validators } from '@angular/forms';
 import { ActivatedRoute, Router } from '@angular/router';
-import { MatCardModule } from '@angular/material/card';
 import { MatFormFieldModule } from '@angular/material/form-field';
 import { MatInputModule } from '@angular/material/input';
 import { MatButtonModule } from '@angular/material/button';
-import { MatDatepickerModule } from '@angular/material/datepicker';
-import { MatNativeDateModule, DateAdapter, MAT_DATE_FORMATS, MAT_DATE_LOCALE } from '@angular/material/core';
-import { CustomDateAdapter, CUSTOM_DATE_FORMATS } from '../../core/adapters/custom-date-adapter';
 import { MatIconModule } from '@angular/material/icon';
 import { MatProgressSpinnerModule } from '@angular/material/progress-spinner';
 import { MatSelectModule } from '@angular/material/select';
@@ -28,9 +24,6 @@ import { DialogService } from '../../shared/services/dialog.service';
 import { Auth } from '@angular/fire/auth';
 import { AppNavigationService } from '../../core/services/app-navigation.service';
 import { parseDate, formatDateToDDMMYYYY } from '../../core/utils/date.utils';
-import { RecordFormData } from './add-new.interface';
-import { ADD_NEW_CONSTANTS } from './add-new.constants';
-import { calculateRecordTotals } from './add-new.helper';
 
 @Component({
   selector: 'app-add-new',
@@ -38,22 +31,14 @@ import { calculateRecordTotals } from './add-new.helper';
   imports: [
     CommonModule,
     ReactiveFormsModule,
-    MatCardModule,
     MatFormFieldModule,
     MatInputModule,
     MatButtonModule,
-    MatDatepickerModule,
-    MatNativeDateModule,
     MatIconModule,
     MatProgressSpinnerModule,
     MatSelectModule,
     MatAutocompleteModule,
     MatDialogModule
-  ],
-  providers: [
-    { provide: DateAdapter, useClass: CustomDateAdapter },
-    { provide: MAT_DATE_FORMATS, useValue: CUSTOM_DATE_FORMATS },
-    { provide: MAT_DATE_LOCALE, useValue: 'en-GB' }
   ],
   templateUrl: './add-new.component.html',
   styleUrl: './add-new.component.scss',
@@ -115,6 +100,7 @@ export class AddNewComponent implements OnInit {
 
   // Harvester autocomplete & manual typing support
   harvesterSearchQuery = signal<string>('');
+  isHarvesterLocked = computed(() => this.fleetService.hasAssignedHarvesterLock());
 
   filteredHarvesters = computed(() => {
     const list = this.harvesterService.harvesters();
@@ -125,15 +111,18 @@ export class AddNewComponent implements OnInit {
   });
 
   onHarvesterInput(event: Event): void {
+    if (this.isHarvesterLocked()) return;
     const target = event.target as HTMLInputElement;
     this.harvesterSearchQuery.set(target.value || '');
   }
 
   onHarvesterFocus(): void {
+    if (this.isHarvesterLocked()) return;
     this.harvesterSearchQuery.set('');
   }
 
   toggleHarvesterPanel(trigger: MatAutocompleteTrigger): void {
+    if (this.isHarvesterLocked()) return;
     if (trigger.panelOpen) {
       trigger.closePanel();
     } else {
@@ -143,6 +132,7 @@ export class AddNewComponent implements OnInit {
   }
 
   onHarvesterOptionSelected(event: MatAutocompleteSelectedEvent): void {
+    if (this.isHarvesterLocked()) return;
     this.recordForm.patchValue({ harvester: event.option.value });
     this.harvesterSearchQuery.set('');
   }
@@ -170,14 +160,6 @@ export class AddNewComponent implements OnInit {
   goBack(): void {
     this.appNavigationService.back('/records');
   }
-
-  selectedHour = signal<string>('08');
-  selectedMinute = signal<string>('00');
-  selectedPeriod = signal<string>('AM');
-  activeTimeView = signal<'none' | 'hours' | 'minutes'>('none');
-
-  readonly hoursList = ['01', '02', '03', '04', '05', '06', '07', '08', '09', '10', '11', '12'];
-  readonly minutesList = ['00', '05', '10', '15', '20', '25', '30', '35', '40', '45', '50', '55'];
 
   cuttingDateTimeDisplay = signal<string>('');
   paymentDateDisplay = signal<string>('');
@@ -278,119 +260,6 @@ export class AddNewComponent implements OnInit {
         this.updateDateTimeDisplays();
       }
     });
-  }
-
-  onPickerOpened(): void {
-    this.activeTimeView.set('none');
-    const currentTime = this.recordForm.get('cuttingTime')?.value || this.getCurrentTimeString();
-    this.parseAndSetTime(currentTime);
-  }
-
-  toggleTimeView(view: 'hours' | 'minutes'): void {
-    if (this.activeTimeView() === view) {
-      this.activeTimeView.set('none');
-    } else {
-      this.activeTimeView.set(view);
-    }
-  }
-
-  selectHour(hour: string, event?: Event): void {
-    if (event) {
-      event.stopPropagation();
-      event.preventDefault();
-    }
-    this.selectedHour.set(hour);
-    this.activeTimeView.set('minutes');
-  }
-
-  selectMinute(minute: string, event?: Event): void {
-    if (event) {
-      event.stopPropagation();
-      event.preventDefault();
-    }
-    this.selectedMinute.set(minute);
-    this.activeTimeView.set('none');
-  }
-
-  closeTimeView(event?: Event): void {
-    if (event) {
-      event.stopPropagation();
-      event.preventDefault();
-    }
-    this.activeTimeView.set('none');
-  }
-
-  parseAndSetTime(timeStr: string): void {
-    if (!timeStr) return;
-    const [hStr, mStr] = timeStr.split(':');
-    let h = parseInt(hStr, 10) || 0;
-    const period = h >= 12 ? 'PM' : 'AM';
-    h = h % 12;
-    h = h ? h : 12;
-    this.selectedHour.set(String(h).padStart(2, '0'));
-    
-    // Nearest or exact minute
-    const rawMin = parseInt(mStr, 10) || 0;
-    const minPadded = String(rawMin).padStart(2, '0');
-    this.selectedMinute.set(this.minutesList.includes(minPadded) ? minPadded : String(Math.round(rawMin / 5) * 5 % 60).padStart(2, '0'));
-    this.selectedPeriod.set(period);
-  }
-
-  setNow(): void {
-    this.parseAndSetTime(this.getCurrentTimeString());
-  }
-
-  setPeriod(period: string): void {
-    this.selectedPeriod.set(period);
-  }
-
-  onHourChange(event: Event): void {
-    const val = (event.target as HTMLSelectElement).value;
-    if (val) this.selectedHour.set(val);
-  }
-
-  onMinuteChange(event: Event): void {
-    const val = (event.target as HTMLSelectElement).value;
-    if (val) this.selectedMinute.set(val);
-  }
-
-  getFormatted24hTime(): string {
-    let h = parseInt(this.selectedHour(), 10) || 0;
-    const m = this.selectedMinute() || '00';
-    const isPM = this.selectedPeriod() === 'PM';
-    if (isPM && h < 12) h += 12;
-    if (!isPM && h === 12) h = 0;
-    return `${String(h).padStart(2, '0')}:${m}`;
-  }
-
-  confirmDateTimeSelection(picker: any): void {
-    let baseDate: Date;
-    if (picker && picker._pendingSelection) {
-      baseDate = new Date(picker._pendingSelection);
-    } else {
-      const formDate = this.recordForm.get('date')?.value;
-      baseDate = formDate instanceof Date && !isNaN(formDate.getTime()) ? new Date(formDate) : new Date();
-    }
-
-    const time = this.getFormatted24hTime();
-    const [hStr, mStr] = time.split(':');
-    const hours = parseInt(hStr, 10) || 0;
-    const minutes = parseInt(mStr, 10) || 0;
-
-    baseDate.setHours(hours, minutes, 0, 0);
-    (baseDate as any).hasTime = true;
-    (baseDate as any).timeString = time;
-
-    this.recordForm.patchValue({
-      date: baseDate,
-      cuttingTime: time
-    });
-    this.recordForm.get('date')?.markAsDirty();
-    this.recordForm.get('date')?.markAsTouched();
-
-    if (picker) {
-      picker.close();
-    }
   }
 
   openLandMeasurementDialog(): void {
@@ -571,7 +440,7 @@ export class AddNewComponent implements OnInit {
         this.tempSelectedTime.set(queryParams['time']);
       }
 
-      if (queryParams['harvester']) {
+      if (queryParams['harvester'] && !this.isHarvesterLocked()) {
         this.recordForm.patchValue({ harvester: queryParams['harvester'] });
       }
 
@@ -608,8 +477,10 @@ export class AddNewComponent implements OnInit {
     }
 
     this.harvesterService.loadHarvesters().then(() => {
-      const defaultHarvester = this.harvesterService.getDefaultHarvester();
-      if (!this.recordForm.get('harvester')?.value) {
+      if (this.isHarvesterLocked() && !this.isEditMode()) {
+        this.recordForm.patchValue({ harvester: this.fleetService.assignedHarvester() });
+      } else if (!this.recordForm.get('harvester')?.value) {
+        const defaultHarvester = this.harvesterService.getDefaultHarvester();
         this.recordForm.patchValue({ harvester: defaultHarvester });
       }
     });
@@ -786,8 +657,10 @@ export class AddNewComponent implements OnInit {
     if (!uid) throw new Error('Not authenticated');
 
     try {
-      // Prepare data for API and Firestore (harvester is optional)
-      const harvesterValue = formValue.harvester ? String(formValue.harvester).trim() : '';
+      // Enforce assigned shared harvester for collaborators when adding new records
+      const harvesterValue = (this.isHarvesterLocked() && !this.isEditMode())
+        ? this.fleetService.assignedHarvester().trim()
+        : (formValue.harvester ? String(formValue.harvester).trim() : '');
       if (harvesterValue) {
         // Save new manually typed harvester to settings if not already present, only if owner
         if (this.fleetService.isOwner()) {
@@ -883,7 +756,7 @@ export class AddNewComponent implements OnInit {
       ratePerAcre: this.getDefaultRate(),
       paidOnSight: 0,
       fullPaymentDate: '',
-      harvester: this.harvesterService.getDefaultHarvester(),
+      harvester: this.isHarvesterLocked() ? this.fleetService.assignedHarvester() : this.harvesterService.getDefaultHarvester(),
       seasonId: this.seasonService.getDefaultSeason()?.id || ''
     });
     this.isEditMode.set(false);

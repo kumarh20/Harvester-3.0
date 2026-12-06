@@ -1,12 +1,6 @@
 import { Component, signal, computed, ViewEncapsulation, OnInit, OnDestroy, effect } from '@angular/core';
-import { CommonModule } from '@angular/common';
-import { MatCardModule } from '@angular/material/card';
-import { MatButtonModule } from '@angular/material/button';
 import { MatIconModule } from '@angular/material/icon';
 import { MatSlideToggleModule } from '@angular/material/slide-toggle';
-import { MatSelectModule } from '@angular/material/select';
-import { MatFormFieldModule } from '@angular/material/form-field';
-import { MatInputModule } from '@angular/material/input';
 import { MatDialog, MatDialogModule } from '@angular/material/dialog';
 import { FormsModule } from '@angular/forms';
 import { Auth } from '@angular/fire/auth';
@@ -30,21 +24,14 @@ import { Season, HINDI_MONTHS, getSeasonDisplayLabel } from '../../core/models/s
 import { HarvesterDialogComponent, HarvesterDialogData } from '../../shared/components/harvester-dialog/harvester-dialog.component';
 import { ProfileDialogComponent, ProfileDialogData } from '../../shared/components/profile-dialog/profile-dialog.component';
 import { AppNavigationService } from '../../core/services/app-navigation.service';
-import { FleetService } from '../../core/services/fleet.service';
-import { OtpService } from '../../core/services/otp.service';
+import { FleetService, AccountLookupResult } from '../../core/services/fleet.service';
 
 @Component({
   selector: 'app-settings',
   standalone: true,
   imports: [
-    CommonModule,
-    MatCardModule,
-    MatButtonModule,
     MatIconModule,
     MatSlideToggleModule,
-    MatSelectModule,
-    MatFormFieldModule,
-    MatInputModule,
     MatDialogModule,
     FormsModule
   ],
@@ -56,25 +43,23 @@ export class SettingsComponent implements OnInit, OnDestroy {
   // Active Modal Signal ('harvesters' | 'rates' | 'seasons' | 'land' | 'preferences' | 'data' | 'about' | 'team' | null)
   activeModal = signal<'harvesters' | 'rates' | 'seasons' | 'land' | 'preferences' | 'data' | 'about' | 'team' | null>(null);
 
-  // Team / Collaboration state (WhatsApp OTP direct verification)
+  // Team / Collaboration state (Account verification + In-app Accept/Decline request, NO OTP)
   teamPhone = signal<string>('');
   teamAssignedMachine = signal<string>('');
   collaboratorName = signal<string>('');
-  teamOtpStep = signal<'input' | 'verify'>('input');
-  collaboratorOtpInput = signal<string>('');
-  generatedCollaboratorOtp = signal<string>('');
-  collaboratorWhatsAppUrl = signal<string>('');
-  isSendingCollaboratorOtp = signal<boolean>(false);
-  isVerifyingCollaboratorOtp = signal<boolean>(false);
-  collaboratorOtpCountdown = signal<number>(0);
-  collaboratorResendCooldown = signal<number>(0);
   teamSubTab = signal<'members' | 'add'>('members');
+  accountCheckState = signal<'idle' | 'checking' | 'found' | 'not_found' | 'error'>('idle');
+  checkedAccountInfo = signal<AccountLookupResult | null>(null);
+  accountCheckError = signal<string>('');
+  isSendingCollabRequest = signal<boolean>(false);
+
   fleetCollaborators = computed(() => {
     const members = this.fleetService.activeFleet()?.members || [];
     return members.filter(m => m.role === 'collaborator');
   });
-  private collaboratorOtpTimer: any = null;
-  private collaboratorCooldownTimer: any = null;
+  activeCollaboratorsCount = computed(() =>
+    this.fleetCollaborators().filter(m => !m.status || m.status === 'accepted').length
+  );
 
   // Season management state
   isSeasonFormOpen = signal<boolean>(false);
@@ -158,8 +143,7 @@ export class SettingsComponent implements OnInit, OnDestroy {
     private uiPreferencesService: UiPreferencesService,
     public seasonService: SeasonService,
     public appNavigationService: AppNavigationService,
-    public fleetService: FleetService,
-    private otpService: OtpService
+    public fleetService: FleetService
   ) {
     this.loadSettings();
 
@@ -176,7 +160,6 @@ export class SettingsComponent implements OnInit, OnDestroy {
 
   ngOnDestroy(): void {
     document.body.classList.remove('settings-modal-open');
-    this.clearCollaboratorTimers();
   }
 
   async ngOnInit(): Promise<void> {
@@ -772,216 +755,153 @@ export class SettingsComponent implements OnInit, OnDestroy {
       this.seasonService.loadSeasons();
     } else if (modal === 'team') {
       this.fleetService.loadFleetContext();
-      this.resetCollaboratorOtpStep();
+      this.resetTeamAddForm();
     }
   }
 
   closeModal(): void {
     this.activeModal.set(null);
     this.closeSeasonForm();
-    this.clearCollaboratorTimers();
+    this.resetTeamAddForm();
   }
 
   getTeamSummary(): string {
     const isHi = this.languageService.getCurrentLanguage() === 'hi';
-    const fleet = this.fleetService.activeFleet();
-    const members = fleet?.members || [];
-    const collabs = members.filter(m => m.role === 'collaborator');
-    if (collabs.length === 0) {
+    const collabs = this.fleetCollaborators();
+    const activeCount = collabs.filter(m => !m.status || m.status === 'accepted').length;
+    const pendingCount = collabs.filter(m => m.status === 'pending').length;
+
+    if (activeCount === 0 && pendingCount === 0) {
       return isHi ? 'कोई सहयोगी नहीं • जोड़ें' : 'No collaborators • Add';
     }
-    return `${collabs.length} ${isHi ? 'ऑपरेटर जुड़े हैं' : 'Operators connected'}`;
+    if (pendingCount > 0 && activeCount === 0) {
+      return `${pendingCount} ${isHi ? 'प्रतीक्षारत अनुरोध' : 'Pending invite'}`;
+    }
+    if (pendingCount > 0) {
+      return `${activeCount} ${isHi ? 'सक्रिय' : 'Active'} • ${pendingCount} ${isHi ? 'प्रतीक्षारत' : 'Pending'}`;
+    }
+    return `${activeCount} ${isHi ? 'ऑपरेटर जुड़े हैं' : 'Operators connected'}`;
+  }
+
+  resetTeamAddForm(): void {
+    this.accountCheckState.set('idle');
+    this.checkedAccountInfo.set(null);
+    this.accountCheckError.set('');
   }
 
   onTeamPhoneInput(val: string): void {
     const clean = String(val || '').replace(/\D/g, '').slice(0, 10);
     this.teamPhone.set(clean);
-  }
+    this.accountCheckState.set('idle');
+    this.checkedAccountInfo.set(null);
+    this.accountCheckError.set('');
 
-  onCollaboratorOtpInput(val: string): void {
-    const clean = String(val || '').replace(/\D/g, '').slice(0, 6);
-    this.collaboratorOtpInput.set(clean);
-    if (clean.length === 6) {
-      this.verifyAndAddCollaborator();
+    if (clean.length === 10 && /^[6-9]\d{9}$/.test(clean) && !/^(\d)\1{9}$/.test(clean) && clean !== '1234567890' && clean !== '9876543210') {
+      this.verifyRegisteredAccount(clean);
     }
   }
 
-  resetCollaboratorOtpStep(): void {
-    this.teamOtpStep.set('input');
-    this.collaboratorOtpInput.set('');
-    this.clearCollaboratorTimers();
-  }
-
-  formattedCollaboratorCountdown(): string {
-    const totalSec = this.collaboratorOtpCountdown();
-    const m = Math.floor(totalSec / 60);
-    const s = totalSec % 60;
-    return `${m.toString().padStart(2, '0')}:${s.toString().padStart(2, '0')}`;
-  }
-
-  private clearCollaboratorTimers(): void {
-    if (this.collaboratorOtpTimer) {
-      clearInterval(this.collaboratorOtpTimer);
-      this.collaboratorOtpTimer = null;
-    }
-    if (this.collaboratorCooldownTimer) {
-      clearInterval(this.collaboratorCooldownTimer);
-      this.collaboratorCooldownTimer = null;
-    }
-  }
-
-  private startCollaboratorCountdown(seconds: number = 300): void {
-    if (this.collaboratorOtpTimer) clearInterval(this.collaboratorOtpTimer);
-    this.collaboratorOtpCountdown.set(seconds);
-    this.collaboratorOtpTimer = setInterval(() => {
-      const cur = this.collaboratorOtpCountdown();
-      if (cur <= 1) {
-        this.collaboratorOtpCountdown.set(0);
-        clearInterval(this.collaboratorOtpTimer);
-        this.collaboratorOtpTimer = null;
-      } else {
-        this.collaboratorOtpCountdown.set(cur - 1);
-      }
-    }, 1000);
-  }
-
-  private startCollaboratorCooldown(seconds: number = 30): void {
-    if (this.collaboratorCooldownTimer) clearInterval(this.collaboratorCooldownTimer);
-    this.collaboratorResendCooldown.set(seconds);
-    this.collaboratorCooldownTimer = setInterval(() => {
-      const cur = this.collaboratorResendCooldown();
-      if (cur <= 1) {
-        this.collaboratorResendCooldown.set(0);
-        clearInterval(this.collaboratorCooldownTimer);
-        this.collaboratorCooldownTimer = null;
-      } else {
-        this.collaboratorResendCooldown.set(cur - 1);
-      }
-    }, 1000);
-  }
-
-  async sendCollaboratorOtp(): Promise<void> {
-    const rawPhone = this.teamPhone().trim();
-    const cleanPhone = rawPhone.replace(/\D/g, '').slice(-10);
+  async verifyRegisteredAccount(phoneOverride?: string): Promise<AccountLookupResult | null> {
+    const cleanPhone = (phoneOverride || this.teamPhone()).replace(/\D/g, '').slice(-10);
     const isHi = this.languageService.getCurrentLanguage() === 'hi';
 
     if (cleanPhone.length !== 10 || !/^[6-9]\d{9}$/.test(cleanPhone) || /^(\d)\1{9}$/.test(cleanPhone) || cleanPhone === '1234567890' || cleanPhone === '9876543210') {
-      this.toastService.error(isHi ? 'कृपया 10 अंकों का मान्य भारतीय मोबाइल नंबर दर्ज करें (6-9 से शुरू)' : 'Please enter a valid 10-digit mobile number starting with 6-9');
-      return;
+      this.accountCheckState.set('error');
+      this.accountCheckError.set(
+        isHi ? 'कृपया 10 अंकों का मान्य भारतीय मोबाइल नंबर दर्ज करें' : 'Please enter a valid 10-digit Indian mobile number'
+      );
+      return null;
     }
 
-    // Check if operator is already added in the fleet
-    const existing = (this.fleetService.activeFleet()?.members || []).find(m => m.phone.endsWith(cleanPhone));
-    if (existing) {
-      this.toastService.warning(isHi ? `यह नंबर (${cleanPhone}) पहले से आपके दल में जुड़ा हुआ है!` : `This number is already in your fleet!`);
-      return;
+    const myPhone = this.fleetService.getCleanUserPhone();
+    if (myPhone && myPhone === cleanPhone) {
+      this.accountCheckState.set('error');
+      this.accountCheckError.set(
+        isHi ? 'आप अपना खुद का नंबर टीम में नहीं जोड़ सकते' : 'You cannot add your own number as a collaborator'
+      );
+      return null;
     }
 
-    this.isSendingCollaboratorOtp.set(true);
-
-    // 1. Generate 6-digit OTP
-    const otp = Math.floor(100000 + Math.random() * 900000).toString();
-    this.generatedCollaboratorOtp.set(otp);
-
-    // 2. Prepare WhatsApp message & URL
-    const ownerName = this.userName() || 'हार्वेस्टर मालिक';
-    const biz = this.userBusinessName() || 'हार्वेस्टर दल';
-    const assigned = this.teamAssignedMachine() ? `\nआपकी असाइन मशीन: *${this.teamAssignedMachine()}*` : '';
-    const msg = `🚜 *${biz}* में आपका स्वागत है!\n\nनमस्ते! ${ownerName} ने आपको अपने हार्वेस्टर दल में सहयोगी ऑपरेटर के रूप में जोड़ने के लिए WhatsApp OTP भेजा है।${assigned}\n\n🔐 आपका 6-अंकों का WhatsApp OTP है: *${otp}*\n\nकृपया यह कोड अपने मालिक (${ownerName}) को बताएं ताकि वे आपको तुरंत टीम में जोड़ सकें।`;
-    const waUrl = `https://wa.me/91${cleanPhone}?text=${encodeURIComponent(msg)}`;
-    this.collaboratorWhatsAppUrl.set(waUrl);
+    this.accountCheckState.set('checking');
+    this.accountCheckError.set('');
+    this.checkedAccountInfo.set(null);
 
     try {
-      // 3. Attempt sending WhatsApp OTP via backend service
-      try {
-        await this.otpService.sendOtp(cleanPhone);
-        this.toastService.success(isHi ? `सहयोगी के WhatsApp पर OTP भेजा गया (+91 ${cleanPhone})` : `WhatsApp OTP sent to +91 ${cleanPhone}`);
-      } catch (svcErr: any) {
-        // Fallback: If serverless gateway is inactive, open WhatsApp link directly
-        console.debug('OTP service call fallback:', svcErr?.message || svcErr);
-        if (waUrl) {
-          window.open(waUrl, '_blank');
-          this.toastService.info(isHi ? 'WhatsApp खुल रहा है, संदेश भेजें।' : 'Opening WhatsApp with OTP message.');
+      const result = await this.fleetService.checkRegisteredAccountByPhone(cleanPhone);
+      if (result.exists) {
+        this.accountCheckState.set('found');
+        this.checkedAccountInfo.set(result);
+        if (!this.collaboratorName().trim() && result.name) {
+          this.collaboratorName.set(result.name);
         }
+      } else {
+        this.accountCheckState.set('not_found');
+        this.checkedAccountInfo.set(null);
+        this.accountCheckError.set(
+          isHi
+            ? `नंबर +91 ${cleanPhone} पर प्लेटफॉर्म का कोई अकाउंट नहीं बना है। कृपया पहले उनसे ऐप में रजिस्टर करने को कहें।`
+            : `No account exists on this platform for +91 ${cleanPhone}. Please ask them to create an account first.`
+        );
       }
-
-      // 4. Move to Step 2: OTP Verification
-      this.collaboratorOtpInput.set('');
-      this.teamOtpStep.set('verify');
-      this.startCollaboratorCountdown(300);
-      this.startCollaboratorCooldown(30);
+      return result;
     } catch (err: any) {
-      this.toastService.error(err.message || (isHi ? 'ओटीपी भेजने में विफल' : 'Failed to send OTP'));
-    } finally {
-      this.isSendingCollaboratorOtp.set(false);
+      this.accountCheckState.set('error');
+      this.accountCheckError.set(
+        err?.message || (isHi ? 'अकाउंट जांचने में समस्या आई' : 'Failed to verify account')
+      );
+      return null;
     }
   }
 
-  async resendCollaboratorOtp(): Promise<void> {
-    if (this.collaboratorResendCooldown() > 0) return;
-    await this.sendCollaboratorOtp();
-  }
-
-  openCollaboratorWhatsAppLink(): void {
-    const url = this.collaboratorWhatsAppUrl();
-    if (url) {
-      window.open(url, '_blank');
-    }
-  }
-
-  async verifyAndAddCollaborator(): Promise<void> {
-    const entered = this.collaboratorOtpInput().trim();
-    const expected = this.generatedCollaboratorOtp().trim();
+  async sendTeamCollaborationRequest(): Promise<void> {
     const cleanPhone = this.teamPhone().replace(/\D/g, '').slice(-10);
     const isHi = this.languageService.getCurrentLanguage() === 'hi';
 
-    if (entered.length !== 6) {
-      this.toastService.warning(isHi ? 'कृपया 6 अंकों का पूरा OTP दर्ज करें' : 'Please enter the complete 6-digit OTP');
+    if (cleanPhone.length !== 10 || !/^[6-9]\d{9}$/.test(cleanPhone) || /^(\d)\1{9}$/.test(cleanPhone) || cleanPhone === '1234567890' || cleanPhone === '9876543210') {
+      this.toastService.error(
+        isHi ? 'कृपया 10 अंकों का मान्य भारतीय मोबाइल नंबर दर्ज करें' : 'Please enter a valid 10-digit mobile number'
+      );
       return;
     }
 
-    this.isVerifyingCollaboratorOtp.set(true);
+    const existingActive = this.fleetCollaborators().find(
+      m => m.phone?.replace(/\D/g, '').slice(-10) === cleanPhone && (!m.status || m.status === 'accepted')
+    );
+    if (existingActive) {
+      this.toastService.warning(
+        isHi ? `यह नंबर (+91 ${cleanPhone}) पहले से आपकी टीम में सक्रिय है!` : `This number (+91 ${cleanPhone}) is already active in your team!`
+      );
+      return;
+    }
+
+    this.isSendingCollabRequest.set(true);
     try {
-      let isVerified = entered === expected;
-
-      if (!isVerified) {
-        // Try backend verification if entered does not match local random code
-        try {
-          isVerified = await this.otpService.verifyOtpOnly(cleanPhone, entered);
-        } catch {
-          isVerified = false;
-        }
-      }
-
-      if (!isVerified) {
-        throw new Error(isHi ? 'गलत OTP कोड! कृपया सहयोगी से सही कोड पूछें।' : 'Invalid OTP code. Please verify with collaborator.');
-      }
-
-      // Successfully verified! Add directly to team
-      await this.fleetService.addCollaboratorDirectly({
+      const result = await this.fleetService.sendCollaborationRequest({
         phone: cleanPhone,
-        name: this.collaboratorName() || undefined,
+        name: this.collaboratorName().trim() || undefined,
         assignedHarvester: this.teamAssignedMachine() || undefined
       });
 
       this.toastService.success(
-        isHi 
-          ? `सफलतापूर्वक सहयोगी (+91 ${cleanPhone}) को दल में जोड़ दिया गया!` 
-          : `Collaborator (+91 ${cleanPhone}) successfully added to fleet!`
+        isHi
+          ? `${result.member.name} (+91 ${cleanPhone}) को टीम सहयोग अनुरोध भेजा गया! स्वीकार करने पर वे टीम में जुड़ जाएंगे।`
+          : `Collaboration request sent to ${result.member.name} (+91 ${cleanPhone})! They will join after accepting.`
       );
 
-      // Reset state and show members tab
-      this.clearCollaboratorTimers();
-      this.teamOtpStep.set('input');
       this.teamPhone.set('');
       this.collaboratorName.set('');
-      this.collaboratorOtpInput.set('');
       this.teamAssignedMachine.set('');
+      this.resetTeamAddForm();
       this.teamSubTab.set('members');
     } catch (err: any) {
-      this.toastService.error(err?.message || (isHi ? 'सत्यापन विफल' : 'Verification failed'));
+      const msg = err?.message || (isHi ? 'अनुरोध भेजने में समस्या आई' : 'Failed to send collaboration request');
+      if (msg.includes('अकाउंट नहीं बना') || msg.toLowerCase().includes('no account')) {
+        this.accountCheckState.set('not_found');
+        this.accountCheckError.set(msg);
+      }
+      this.toastService.error(msg);
     } finally {
-      this.isVerifyingCollaboratorOtp.set(false);
+      this.isSendingCollabRequest.set(false);
     }
   }
 

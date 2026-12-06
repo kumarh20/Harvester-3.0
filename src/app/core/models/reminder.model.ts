@@ -19,6 +19,13 @@ export interface Reminder {
   createdAt?: any;
   uid?: string;
   userPhone?: string;
+  fleetId?: string;
+  createdBy?: {
+    uid: string;
+    name: string;
+    phone?: string;
+    role?: 'owner' | 'collaborator';
+  };
 }
 
 export interface DayCalendarSlot {

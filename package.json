@@ -5,7 +5,6 @@
         "ng": "ng",
         "dev": "ng serve",
         "build": "ng build && touch dist/.nojekyll && cp dist/index.html dist/404.html",
-        "build:docs": "ng build && rm -rf docs && cp -r dist docs && touch docs/.nojekyll && cp docs/index.html docs/404.html",
         "build:android": "ng build && touch dist/.nojekyll && cp dist/index.html dist/404.html && cap sync android",
         "build:ios": "ng build && touch dist/.nojekyll && cp dist/index.html dist/404.html && cap sync ios",
         "build:mobile": "ng build && touch dist/.nojekyll && cp dist/index.html dist/404.html && cap sync",

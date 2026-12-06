@@ -52,15 +52,20 @@
     [seasonBadgeCount]="getSeasonRecordCount(selectedSeasonFilter())"
     [showHarvesterFilter]="true"
     [selectedHarvesterFilter]="selectedHarvesterFilter()"
-    [availableHarvesters]="harvesterService.harvesters()"
+    [availableHarvesters]="availableHarvesters()"
     [harvesterBadgeCount]="getHarvesterRecordCount(selectedHarvesterFilter())"
     [showPaymentFilter]="false"
+    [showTeamFilter]="fleetService.hasTeamCollaboration()"
+    [selectedTeamFilter]="selectedTeamFilter()"
+    [teamBadgeCount]="teamScopedRecords().length"
+    [teamMembers]="fleetService.teamFilterMembers()"
     (close)="closeFilterPanel()"
     (apply)="closeFilterPanel()"
     (resetFilters)="resetFilters()"
     (dateFilterChange)="selectDateOption($event)"
     (seasonFilterChange)="selectSeasonOption($event)"
     (harvesterFilterChange)="selectHarvesterOption($event)"
+    (teamFilterChange)="selectTeamOption($event)"
     (customModeChange)="setCustomMode($event)"
     (customSingleDateChange)="customSingleDate.set($event)"
     (customStartDateChange)="customStartDate.set($event)"
@@ -69,7 +74,58 @@
 
   <!-- Main Content Area: Pristine Charts Matching Screenshot -->
   <main class="reports-main-container">
-    
+    @if (fleetService.hasTeamCollaboration() || activeFilterCount() > 0) {
+      <div class="records-filter-action-row reports-chips-bar" id="reports-filter-chips-bar">
+        <div class="active-filter-chips-wrap">
+          @if (fleetService.hasTeamCollaboration()) {
+            <button type="button"
+                    class="active-filter-chip"
+                    [class.chip-team-active]="selectedTeamFilter() !== 'all'"
+                    (click)="openFilterPanel()"
+                    id="reports-chip-team">
+              <mat-icon class="chip-icon">group</mat-icon>
+              <span class="chip-text">{{ getSelectedTeamFilterLabel() }}</span>
+              @if (selectedTeamFilter() !== 'all') {
+                <span class="chip-clear" (click)="$event.stopPropagation(); selectTeamOption('all')" aria-label="Clear team filter">
+                  <mat-icon>close</mat-icon>
+                </span>
+              }
+            </button>
+          }
+
+          @if (selectedDateFilter() !== 'all') {
+            <button type="button" class="active-filter-chip" (click)="openFilterPanel()">
+              <mat-icon class="chip-icon">calendar_today</mat-icon>
+              <span class="chip-text">{{ getSelectedDateFilterLabel() }}</span>
+              <span class="chip-clear" (click)="$event.stopPropagation(); selectDateOption('all')" aria-label="Clear date filter">
+                <mat-icon>close</mat-icon>
+              </span>
+            </button>
+          }
+
+          @if (selectedSeasonFilter() !== 'all') {
+            <button type="button" class="active-filter-chip" (click)="openFilterPanel()">
+              <mat-icon class="chip-icon">grass</mat-icon>
+              <span class="chip-text">{{ getSelectedSeasonFilterLabel() }}</span>
+              <span class="chip-clear" (click)="$event.stopPropagation(); selectSeasonOption('all')" aria-label="Clear season filter">
+                <mat-icon>close</mat-icon>
+              </span>
+            </button>
+          }
+
+          @if (selectedHarvesterFilter() !== 'all') {
+            <button type="button" class="active-filter-chip chip-harvester-active" (click)="openFilterPanel()">
+              <mat-icon class="chip-icon">agriculture</mat-icon>
+              <span class="chip-text">{{ getSelectedHarvesterFilterLabel() }}</span>
+              <span class="chip-clear" (click)="$event.stopPropagation(); selectHarvesterOption('all')" aria-label="Clear harvester filter">
+                <mat-icon>close</mat-icon>
+              </span>
+            </button>
+          }
+        </div>
+      </div>
+    }
+
     <!-- TOP ROW: 2 Cards (Trend Chart + Recovery Donut Chart) -->
     <div class="analytics-charts-grid" id="reports-top-charts-grid">
 

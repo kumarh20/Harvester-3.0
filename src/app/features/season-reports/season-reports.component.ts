@@ -1,20 +1,13 @@
 import { Component, signal, computed, ViewEncapsulation, ChangeDetectionStrategy, inject } from '@angular/core';
-import { CommonModule } from '@angular/common';
-import { RouterModule, Router } from '@angular/router';
-import { FormsModule } from '@angular/forms';
-import { MatCardModule } from '@angular/material/card';
-import { MatButtonModule } from '@angular/material/button';
+import { Router } from '@angular/router';
 import { MatIconModule } from '@angular/material/icon';
-import { MatDialog, MatDialogModule } from '@angular/material/dialog';
 
 import { RecordsService, HarvestRecord } from '../../core/services/records.service';
 import { SeasonService } from '../../core/services/season.service';
 import { HarvesterService } from '../../core/services/harvester.service';
 import { Season, getHindiMonthName } from '../../core/models/season.model';
 import { TranslationService } from '../../shared/services/translation.service';
-import { LanguageService } from '../../shared/services/language.service';
 import { AppNavigationService } from '../../core/services/app-navigation.service';
-import { DateTimePickerDialogComponent, DateTimePickerResult } from '../../shared/components/date-time-picker-dialog/date-time-picker-dialog.component';
 import { FilterDrawerComponent } from '../../shared/components/filter-drawer/filter-drawer.component';
 import { parseDate, formatDateDisplay, formatDateForInput, normalizeDateToKey } from '../../core/utils/date.utils';
 import { formatIndianCurrency, formatIndianNumber } from '../../core/utils/number.utils';
@@ -50,13 +43,7 @@ export interface SeasonSummaryData {
   selector: 'app-season-reports',
   standalone: true,
   imports: [
-    CommonModule,
-    RouterModule,
-    FormsModule,
-    MatCardModule,
-    MatButtonModule,
     MatIconModule,
-    MatDialogModule,
     FilterDrawerComponent
   ],
   templateUrl: './season-reports.component.html',
@@ -70,10 +57,8 @@ export class SeasonReportsComponent {
   public seasonService = inject(SeasonService);
   public harvesterService = inject(HarvesterService);
   public translationService = inject(TranslationService);
-  public languageService = inject(LanguageService);
   public appNavigationService = inject(AppNavigationService);
   private router = inject(Router);
-  private dialog = inject(MatDialog);
 
   // Filter Drawer State (Same as other pages in the app)
   isFilterPanelOpen = signal<boolean>(false);

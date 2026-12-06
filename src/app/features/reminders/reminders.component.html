@@ -59,6 +59,24 @@
   <div class="records-filter-action-row" id="reminders-filter-action-row">
     <!-- Left: Active Filter Chips -->
     <div class="active-filter-chips-wrap">
+      <!-- Team Scope Chip -->
+      @if (fleetService.hasTeamCollaboration()) {
+        <button type="button"
+                class="active-filter-chip"
+                [class.chip-team-active]="selectedTeamFilter() !== 'all'"
+                (click)="openFilterPanel()"
+                id="reminders-chip-team"
+                [title]="isHindi() ? 'टीम डेटा फ़िल्टर' : 'Team Data Filter'">
+          <mat-icon class="chip-icon">group</mat-icon>
+          <span class="chip-text">{{ getSelectedTeamFilterLabel() }}</span>
+          @if (selectedTeamFilter() !== 'all') {
+            <span class="chip-clear" (click)="$event.stopPropagation(); selectTeamOption('all')" aria-label="Clear team filter">
+              <mat-icon>close</mat-icon>
+            </span>
+          }
+        </button>
+      }
+
       <!-- Date Chip -->
       <button type="button" class="active-filter-chip" (click)="openFilterPanel()" title="तारीख फ़िल्टर">
         <mat-icon class="chip-icon">calendar_today</mat-icon>
@@ -131,12 +149,17 @@
     [availableHarvesters]="availableHarvesters()"
     [harvesterBadgeCount]="getHarvesterReminderCount(selectedHarvesterFilter())"
     [showPaymentFilter]="false"
+    [showTeamFilter]="fleetService.hasTeamCollaboration()"
+    [selectedTeamFilter]="selectedTeamFilter()"
+    [teamBadgeCount]="teamScopedReminders().length"
+    [teamMembers]="fleetService.teamFilterMembers()"
     (close)="closeFilterPanel()"
     (apply)="applyFilterPanel()"
     (resetFilters)="resetAllFilters()"
     (dateFilterChange)="selectDateOption($event)"
     (seasonFilterChange)="selectSeasonOption($event)"
     (harvesterFilterChange)="selectHarvesterOption($event)"
+    (teamFilterChange)="selectTeamOption($event)"
     (customModeChange)="setCustomMode($event)"
     (customSingleDateChange)="customSingleDate.set($event)"
     (customStartDateChange)="customStartDate.set($event)"
@@ -188,6 +211,12 @@
                 @if (reminder.harvester) {
                   <div class="harvester-subtext">
                     <span>🚜 {{ reminder.harvester }}</span>
+                  </div>
+                }
+                @if (reminder.createdBy?.name; as creatorName) {
+                  <div class="reminder-creator-pill" [title]="(isHindi() ? 'दर्जकर्ता: ' : 'Added by: ') + creatorName">
+                    <mat-icon>person</mat-icon>
+                    <span>{{ creatorName }}</span>
                   </div>
                 }
               </div>
@@ -247,23 +276,25 @@
                   </div>
 
                   <div class="card-actions-group">
-                    <!-- Edit Button -->
-                    <button 
-                      type="button" 
-                      class="icon-action-btn btn-edit" 
-                      (click)="openEditForm(reminder); $event.stopPropagation()" 
-                      [title]="translationService.get('common.edit') || 'संपादित करें'">
-                      <mat-icon>edit_square</mat-icon>
-                    </button>
+                    @if (fleetService.canEditReminder(reminder)) {
+                      <!-- Edit Button -->
+                      <button 
+                        type="button" 
+                        class="icon-action-btn btn-edit" 
+                        (click)="openEditForm(reminder); $event.stopPropagation()" 
+                        [title]="translationService.get('common.edit') || 'संपादित करें'">
+                        <mat-icon>edit_square</mat-icon>
+                      </button>
 
-                    <!-- Delete Button -->
-                    <button 
-                      type="button" 
-                      class="icon-action-btn btn-delete" 
-                      (click)="deleteBooking(reminder); $event.stopPropagation()" 
-                      [title]="translationService.get('common.delete') || 'हटाएं'">
-                      <mat-icon>delete_outline</mat-icon>
-                    </button>
+                      <!-- Delete Button -->
+                      <button 
+                        type="button" 
+                        class="icon-action-btn btn-delete" 
+                        (click)="deleteBooking(reminder); $event.stopPropagation()" 
+                        [title]="translationService.get('common.delete') || 'हटाएं'">
+                        <mat-icon>delete_outline</mat-icon>
+                      </button>
+                    }
 
                     <!-- Record Status / Action Button -->
                     @if (reminder.status === 'completed' || reminder.movedToRecordId) {
@@ -275,7 +306,7 @@
                         <mat-icon class="btn-check-icon">check</mat-icon>
                         <span>{{ translationService.getCurrentLanguage() === 'hi' ? 'जोड़ा गया' : 'Added' }}</span>
                       </button>
-                    } @else {
+                    } @else if (fleetService.canEditReminder(reminder)) {
                       <button 
                         type="button" 
                         class="status-action-btn btn-add-record" 
@@ -284,6 +315,11 @@
                         <span class="plus-icon">+</span>
                         <span>{{ translationService.getCurrentLanguage() === 'hi' ? 'रिकॉर्ड में जोड़ें' : 'Add to Records' }}</span>
                       </button>
+                    } @else {
+                      <span class="badge-view-only" [title]="isHindi() ? 'केवल देखें (दर्जकर्ता द्वारा ही बदलाव संभव)' : 'View only'">
+                        <mat-icon>visibility</mat-icon>
+                        <span>{{ isHindi() ? 'केवल देखें' : 'View Only' }}</span>
+                      </span>
                     }
                   </div>
                 </div>
@@ -463,14 +499,20 @@
                 <span matSuffix class="field-suffix-text">/एकड़</span>
               </mat-form-field>
 
-              <!-- Harvester Select (Manual Typing + Autocomplete Dropdown) -->
-              <mat-form-field appearance="outline" class="custom-mat-field" id="field-reminder-harvester">
+              <!-- Harvester Select (Manual Typing + Autocomplete Dropdown, Locked when assigned by owner) -->
+              <mat-form-field
+                appearance="outline"
+                class="custom-mat-field"
+                [class.is-locked-field]="isHarvesterLocked()"
+                id="field-reminder-harvester">
                 <mat-label>{{ translationService.get('form.harvester') }}</mat-label>
                 <input 
                   matInput 
                   type="text" 
                   formControlName="harvester" 
                   [matAutocomplete]="autoReminderHarvester"
+                  [matAutocompleteDisabled]="isHarvesterLocked()"
+                  [readonly]="isHarvesterLocked()"
                   #reminderHarvesterTrigger="matAutocompleteTrigger"
                   (input)="onReminderHarvesterInput($event)"
                   (focus)="onReminderHarvesterFocus()"
@@ -478,16 +520,26 @@
                   autocomplete="off"
                   id="input-reminder-harvester-field" />
                 <mat-icon matPrefix class="field-icon">agriculture</mat-icon>
-                <button 
-                  type="button" 
-                  mat-icon-button 
-                  matSuffix 
-                  class="harvester-picker-toggle-btn"
-                  (click)="$event.stopPropagation(); toggleReminderHarvesterPanel(reminderHarvesterTrigger)"
-                  [title]="translationService.getCurrentLanguage() === 'hi' ? 'हार्वेस्टर सूची देखें' : 'View harvester list'"
-                  aria-label="Harvester list toggle">
-                  <mat-icon>arrow_drop_down</mat-icon>
-                </button>
+                @if (isHarvesterLocked()) {
+                  <mat-icon
+                    matSuffix
+                    class="lock-suffix-icon"
+                    [title]="isHindi() ? 'मालिक द्वारा साझा किया गया हार्वेस्टर' : 'Assigned shared harvester'">lock</mat-icon>
+                } @else {
+                  <button 
+                    type="button" 
+                    mat-icon-button 
+                    matSuffix 
+                    class="harvester-picker-toggle-btn"
+                    (click)="$event.stopPropagation(); toggleReminderHarvesterPanel(reminderHarvesterTrigger)"
+                    [title]="translationService.getCurrentLanguage() === 'hi' ? 'हार्वेस्टर सूची देखें' : 'View harvester list'"
+                    aria-label="Harvester list toggle">
+                    <mat-icon>arrow_drop_down</mat-icon>
+                  </button>
+                }
+                @if (isHarvesterLocked()) {
+                  <mat-hint>{{ isHindi() ? 'साझा हार्वेस्टर (मालिक द्वारा तय)' : 'Assigned machine (fixed by owner)' }}</mat-hint>
+                }
                 <mat-autocomplete #autoReminderHarvester="matAutocomplete" (optionSelected)="onReminderHarvesterOptionSelected($event)">
                   @for (h of filteredReminderHarvesters(); track h) {
                     <mat-option [value]="h">{{ h }}</mat-option>

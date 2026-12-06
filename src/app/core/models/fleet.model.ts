@@ -1,11 +1,16 @@
 export type UserFleetRole = 'owner' | 'collaborator';
 
+export type FleetMemberStatus = 'pending' | 'accepted' | 'declined';
+
 export interface FleetMember {
   uid: string;
   name: string;
   phone: string;
   role: UserFleetRole;
   assignedHarvester?: string;
+  status?: FleetMemberStatus;
+  invitedAt?: string;
+  declinedAt?: string;
   joinedAt: string;
 }
 

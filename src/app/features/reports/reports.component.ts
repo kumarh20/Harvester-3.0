@@ -1,19 +1,14 @@
 import { Component, signal, computed, ViewEncapsulation, ChangeDetectionStrategy, inject } from '@angular/core';
-import { CommonModule } from '@angular/common';
-import { RouterModule, Router } from '@angular/router';
-import { FormsModule } from '@angular/forms';
-import { MatCardModule } from '@angular/material/card';
-import { MatButtonModule } from '@angular/material/button';
+import { Router } from '@angular/router';
 import { MatIconModule } from '@angular/material/icon';
-import { MatDialog, MatDialogModule } from '@angular/material/dialog';
 
-import { RecordsService, HarvestRecord } from '../../core/services/records.service';
+import { RecordsService } from '../../core/services/records.service';
 import { HarvesterService } from '../../core/services/harvester.service';
 import { SeasonService } from '../../core/services/season.service';
 import { TranslationService } from '../../shared/services/translation.service';
 import { LanguageService } from '../../shared/services/language.service';
 import { AppNavigationService } from '../../core/services/app-navigation.service';
-import { DateTimePickerDialogComponent, DateTimePickerResult } from '../../shared/components/date-time-picker-dialog/date-time-picker-dialog.component';
+import { FleetService } from '../../core/services/fleet.service';
 import { FilterDrawerComponent } from '../../shared/components/filter-drawer/filter-drawer.component';
 import { parseDate, formatDateDisplay, formatDateForInput, normalizeDateToKey } from '../../core/utils/date.utils';
 import { formatIndianCurrency, formatIndianNumber } from '../../core/utils/number.utils';
@@ -25,19 +20,12 @@ import {
   RecoveryOverview, 
   HarvesterStat 
 } from './reports.interface';
-import { REPORTS_CONSTANTS } from './reports.constants';
 
 @Component({
   selector: 'app-reports',
   standalone: true,
   imports: [
-    CommonModule,
-    RouterModule,
-    FormsModule,
-    MatCardModule,
-    MatButtonModule,
     MatIconModule,
-    MatDialogModule,
     FilterDrawerComponent
   ],
   templateUrl: './reports.component.html',
@@ -53,8 +41,8 @@ export class ReportsComponent {
   public translationService = inject(TranslationService);
   public languageService = inject(LanguageService);
   public appNavigationService = inject(AppNavigationService);
+  public fleetService = inject(FleetService);
   private router = inject(Router);
-  private dialog = inject(MatDialog);
 
   // Filter Drawer State (Unified Sidebar Filter matching app)
   isFilterPanelOpen = signal<boolean>(false);
@@ -63,9 +51,22 @@ export class ReportsComponent {
   isDrawerHarvesterOpen = signal<boolean>(false);
 
   // Filters State
+  selectedTeamFilter = signal<string>('all');
   selectedDateFilter = signal<string>('all');
   selectedSeasonFilter = signal<string>('all');
   selectedHarvesterFilter = signal<string>('all');
+
+  teamScopedRecords = computed(() => {
+    const scope = this.selectedTeamFilter();
+    return this.recordsService.records().filter(r => this.fleetService.matchesTeamScopeFilter(r, scope));
+  });
+
+  availableHarvesters = computed(() => {
+    const list = this.harvesterService.harvesters();
+    const fromRecords = this.teamScopedRecords().map(r => (r.harvester || '').trim()).filter(Boolean);
+    const merged = new Set([...fromRecords, ...list]);
+    return merged.size > 0 ? Array.from(merged) : ['Harvester 1', 'Harvester 2'];
+  });
 
   customMode = signal<'range' | 'single'>('range');
   customStartDate = signal<string>('');
@@ -131,7 +132,28 @@ export class ReportsComponent {
     this.activeMachineBar.set(null);
   }
 
+  selectTeamOption(option: string): void {
+    this.selectedTeamFilter.set(option || 'all');
+    this.activeBar.set(null);
+    this.activeSeasonBar.set(null);
+    this.activeMachineBar.set(null);
+  }
+
+  getSelectedTeamFilterLabel(): string {
+    const isHi = this.translationService.getCurrentLanguage() === 'hi';
+    const val = this.selectedTeamFilter();
+    if (!val || val === 'all') {
+      return isHi ? 'सबके डेटा (टीम)' : 'All Team Data';
+    }
+    if (val === 'mine') {
+      return isHi ? 'सिर्फ मेरा डेटा' : 'My Data Only';
+    }
+    const member = this.fleetService.teamFilterMembers().find(m => m.id === val);
+    return member ? member.label : (isHi ? 'टीम सदस्य' : 'Team Member');
+  }
+
   resetFilters(): void {
+    this.selectedTeamFilter.set('all');
     this.selectedDateFilter.set('all');
     this.selectedSeasonFilter.set('all');
     this.selectedHarvesterFilter.set('all');
@@ -150,6 +172,7 @@ export class ReportsComponent {
   // Active filter count
   activeFilterCount = computed(() => {
     let count = 0;
+    if (this.selectedTeamFilter() !== 'all') count++;
     if (this.selectedDateFilter() !== 'all') count++;
     if (this.selectedSeasonFilter() !== 'all') count++;
     if (this.selectedHarvesterFilter() !== 'all') count++;
@@ -198,13 +221,12 @@ export class ReportsComponent {
   }
 
   // Counts for drawer badges
-  allCount = computed(() => this.recordsService.records().length);
+  allCount = computed(() => this.teamScopedRecords().length);
 
   todayCount = computed(() => {
     const now = new Date();
     const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
-    const oneDayMs = 24 * 60 * 60 * 1000;
-    return this.recordsService.records().filter(r => {
+    return this.teamScopedRecords().filter(r => {
       const p = this.parseDate(r.date);
       if (!p) return false;
       const t = new Date(p.getFullYear(), p.getMonth(), p.getDate()).getTime();
@@ -217,7 +239,7 @@ export class ReportsComponent {
     const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
     const oneDayMs = 24 * 60 * 60 * 1000;
     const yStart = todayStart - oneDayMs;
-    return this.recordsService.records().filter(r => {
+    return this.teamScopedRecords().filter(r => {
       const p = this.parseDate(r.date);
       if (!p) return false;
       const t = new Date(p.getFullYear(), p.getMonth(), p.getDate()).getTime();
@@ -231,7 +253,7 @@ export class ReportsComponent {
     const oneDayMs = 24 * 60 * 60 * 1000;
     const wStart = todayStart - (7 * oneDayMs);
     const todayEnd = todayStart + oneDayMs - 1;
-    return this.recordsService.records().filter(r => {
+    return this.teamScopedRecords().filter(r => {
       const p = this.parseDate(r.date);
       if (!p) return false;
       const t = new Date(p.getFullYear(), p.getMonth(), p.getDate()).getTime();
@@ -245,7 +267,7 @@ export class ReportsComponent {
     const oneDayMs = 24 * 60 * 60 * 1000;
     const mStart = todayStart - (30 * oneDayMs);
     const todayEnd = todayStart + oneDayMs - 1;
-    return this.recordsService.records().filter(r => {
+    return this.teamScopedRecords().filter(r => {
       const p = this.parseDate(r.date);
       if (!p) return false;
       const t = new Date(p.getFullYear(), p.getMonth(), p.getDate()).getTime();
@@ -256,23 +278,25 @@ export class ReportsComponent {
   dueTodaySettlementCount = computed(() => {
     const now = new Date();
     const todayKey = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
-    return this.recordsService.records().filter(r => {
+    return this.teamScopedRecords().filter(r => {
       if (r.markedAsPaid || (Number(r.pendingAmount) || 0) <= 0 || !r.fullPaymentDate) return false;
       return this.normalizeDateToKey(r.fullPaymentDate) === todayKey;
     }).length;
   });
 
   getSeasonRecordCount(seasonId: string): number {
-    if (seasonId === 'all') return this.recordsService.records().length;
-    return this.recordsService.records().filter(r => {
+    const all = this.teamScopedRecords();
+    if (seasonId === 'all') return all.length;
+    return all.filter(r => {
       const s = this.seasonService.getSeasonForRecord(r);
       return s?.id === seasonId || r.seasonId === seasonId;
     }).length;
   }
 
   getHarvesterRecordCount(harvester: string): number {
-    if (harvester === 'all') return this.recordsService.records().length;
-    return this.recordsService.records().filter(r => {
+    const all = this.teamScopedRecords();
+    if (harvester === 'all') return all.length;
+    return all.filter(r => {
       const h = (r.harvester || 'Harvester 1').trim().toLowerCase();
       return h === harvester.trim().toLowerCase();
     }).length;
@@ -291,7 +315,7 @@ export class ReportsComponent {
 
   activeSeasonStats = computed(() => {
     const season = this.activeSeason();
-    const allRecords = this.recordsService.records();
+    const allRecords = this.teamScopedRecords();
 
     if (!season) {
       let acres = 0;
@@ -414,7 +438,7 @@ export class ReportsComponent {
   // Filtered dataset
   recordsByDate = computed(() => {
     const filter = this.selectedDateFilter();
-    const allRecords = this.recordsService.records();
+    const allRecords = this.teamScopedRecords();
 
     if (filter === 'all') {
       return allRecords;

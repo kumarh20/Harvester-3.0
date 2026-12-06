@@ -731,19 +731,19 @@
                                 [class.active]="teamSubTab() === 'members'"
                                 (click)="teamSubTab.set('members')">
                                 <mat-icon>people</mat-icon>
-                                <span>{{ translationService.getCurrentLanguage() === 'hi' ? 'सक्रिय सदस्य' : 'Active Team' }} ({{ fleetCollaborators().length + 1 }})</span>
+                                <span>{{ translationService.getCurrentLanguage() === 'hi' ? 'टीम सदस्य' : 'Team Members' }} ({{ activeCollaboratorsCount() + 1 }})</span>
                             </button>
                             <button 
                                 type="button" 
                                 class="team-subtab-btn" 
                                 [class.active]="teamSubTab() === 'add'"
-                                (click)="teamSubTab.set('add'); resetCollaboratorOtpStep()">
+                                (click)="teamSubTab.set('add'); resetTeamAddForm()">
                                 <mat-icon>person_add</mat-icon>
-                                <span>{{ translationService.getCurrentLanguage() === 'hi' ? '+ सहयोगी जोड़ें (WhatsApp OTP)' : '+ Add Collaborator' }}</span>
+                                <span>{{ translationService.getCurrentLanguage() === 'hi' ? '+ सहयोगी जोड़ें' : '+ Add Collaborator' }}</span>
                             </button>
                         </div>
 
-                        <!-- TAB 1: ACTIVE MEMBERS -->
+                        <!-- TAB 1: TEAM MEMBERS -->
                         @if (teamSubTab() === 'members') {
                             <div class="team-tab-content">
                                 <!-- Owner Card -->
@@ -771,7 +771,7 @@
                                 @let collabs = fleetCollaborators();
 
                                 <div class="team-section-header">
-                                    <span class="team-section-title">{{ translationService.getCurrentLanguage() === 'hi' ? 'जुड़े हुए ऑपरेटर' : 'Connected Operators' }} ({{ collabs.length }})</span>
+                                    <span class="team-section-title">{{ translationService.getCurrentLanguage() === 'hi' ? 'सहयोगी ऑपरेटर' : 'Collaborator Operators' }} ({{ collabs.length }})</span>
                                 </div>
 
                                 @if (collabs.length === 0) {
@@ -780,15 +780,15 @@
                                             <mat-icon>group_off</mat-icon>
                                         </div>
                                         <p class="empty-title">{{ translationService.getCurrentLanguage() === 'hi' ? 'अभी कोई सहयोगी ऑपरेटर नहीं जुड़ा है' : 'No collaborator operators added yet' }}</p>
-                                        <p class="empty-desc">{{ translationService.getCurrentLanguage() === 'hi' ? 'सहयोगी का मोबाइल नंबर डालें, उनके WhatsApp पर OTP जाएगा, OTP डालते ही वे तुरंत दल में जुड़ जाएंगे।' : 'Enter collaborator number, they get a WhatsApp OTP, enter OTP to connect.' }}</p>
-                                        <button type="button" class="team-primary-action-btn" (click)="teamSubTab.set('add'); resetCollaboratorOtpStep()">
+                                        <p class="empty-desc">{{ translationService.getCurrentLanguage() === 'hi' ? 'सहयोगी का मोबाइल नंबर डालें — पहले उनका अकाउंट जांच होगा, फिर उन्हें ऐप में सीधे Accept करने का अनुरोध मिलेगा (बिना OTP)।' : 'Enter the collaborator phone number to verify their registered account and send an instant in-app accept request (no OTP).' }}</p>
+                                        <button type="button" class="team-primary-action-btn" (click)="teamSubTab.set('add'); resetTeamAddForm()">
                                             <mat-icon>person_add</mat-icon>
                                             <span>{{ translationService.getCurrentLanguage() === 'hi' ? '+ सहयोगी ऑपरेटर जोड़ें' : '+ Add Collaborator' }}</span>
                                         </button>
                                     </div>
                                 } @else {
                                     <div class="members-grid-list">
-                                        @for (m of collabs; track m.uid) {
+                                        @for (m of collabs; track m.uid + '_' + m.phone) {
                                             <div class="team-member-card">
                                                 <div class="member-avatar-box">
                                                     <mat-icon>person</mat-icon>
@@ -796,11 +796,24 @@
                                                 <div class="member-info-box">
                                                     <div class="member-name-row">
                                                         <strong class="member-name">{{ m.name }}</strong>
-                                                        <span class="member-role-chip collab-chip">
-                                                            {{ translationService.getCurrentLanguage() === 'hi' ? 'सहयोगी' : 'Collaborator' }}
-                                                        </span>
+                                                        @if (m.status === 'pending') {
+                                                            <span class="member-status-badge pending">
+                                                                <mat-icon>hourglass_top</mat-icon>
+                                                                {{ translationService.getCurrentLanguage() === 'hi' ? 'प्रतीक्षारत' : 'Pending' }}
+                                                            </span>
+                                                        } @else if (m.status === 'declined') {
+                                                            <span class="member-status-badge declined">
+                                                                <mat-icon>cancel</mat-icon>
+                                                                {{ translationService.getCurrentLanguage() === 'hi' ? 'अस्वीकृत' : 'Declined' }}
+                                                            </span>
+                                                        } @else {
+                                                            <span class="member-status-badge accepted">
+                                                                <mat-icon>check_circle</mat-icon>
+                                                                {{ translationService.getCurrentLanguage() === 'hi' ? 'सक्रिय सहयोगी' : 'Active' }}
+                                                            </span>
+                                                        }
                                                     </div>
-                                                    <span class="member-phone">{{ m.phone }}</span>
+                                                    <span class="member-phone">+91 {{ m.phone }}</span>
                                                     @if (m.assignedHarvester) {
                                                         <span class="member-assigned-tag">
                                                             <mat-icon>agriculture</mat-icon>
@@ -811,7 +824,7 @@
                                                 <button 
                                                     type="button" 
                                                     class="member-remove-btn" 
-                                                    (click)="removeTeamMember(m.uid)"
+                                                    (click)="removeTeamMember(m.uid || m.phone)"
                                                     [title]="translationService.getCurrentLanguage() === 'hi' ? 'हटाएं' : 'Remove'">
                                                     <mat-icon>delete_outline</mat-icon>
                                                 </button>
@@ -822,7 +835,7 @@
                             </div>
                         }
 
-                        <!-- TAB 2: ADD COLLABORATOR VIA WHATSAPP OTP -->
+                        <!-- TAB 2: ADD COLLABORATOR (ACCOUNT CHECK + DIRECT REQUEST, NO OTP) -->
                         @if (teamSubTab() === 'add') {
                             <div class="team-tab-content">
                                 <div class="team-invite-card">
@@ -830,125 +843,74 @@
                                         <mat-icon>info</mat-icon>
                                         <p>
                                             {{ translationService.getCurrentLanguage() === 'hi' 
-                                                ? 'सहयोगी ऑपरेटर आपके हार्वेस्टर में कटाई रिकॉर्ड दर्ज कर सकेगा। वह आपकी मुख्य सेटिंग्स व दरें नहीं बदल पाएगा।' 
-                                                : 'Collaborator operators can enter harvesting records and view fleet operations, but cannot edit rates or master settings.' }}
+                                                ? 'जिस नंबर को जोड़ना है, उसका अकाउंट हमारे प्लेटफॉर्म पर बना होना ज़रूरी है। कोई OTP नहीं जाएगा — अनुरोध भेजने पर उनके ऐप में सीधे स्वीकार/अस्वीकार (Accept/Decline) का बॉक्स दिखेगा।' 
+                                                : 'The person must already have an account on this platform. No OTP is sent — they will receive a direct Accept/Decline prompt in their app.' }}
                                         </p>
                                     </div>
 
-                                    <!-- STEP 1: ENTER PHONE & SEND OTP -->
-                                    @if (teamOtpStep() === 'input') {
-                                        <div class="invite-input-form">
-                                            <label class="invite-label">{{ translationService.getCurrentLanguage() === 'hi' ? 'सहयोगी ऑपरेटर का नाम (वैकल्पिक)' : 'Collaborator Name (Optional)' }}</label>
-                                            <div class="phone-input-wrapper" style="margin-bottom: 12px;">
-                                                <input 
-                                                    type="text" 
-                                                    [ngModel]="collaboratorName()" 
-                                                    (ngModelChange)="collaboratorName.set($event)"
-                                                    [placeholder]="translationService.getCurrentLanguage() === 'hi' ? 'उदा. रमेश ऑपरेटर' : 'e.g. Ramesh Operator'" 
-                                                    class="invite-text-input">
-                                            </div>
-
-                                            <label class="invite-label">{{ translationService.getCurrentLanguage() === 'hi' ? 'सहयोगी का 10-अंकों का मोबाइल नंबर *' : 'Collaborator 10-digit Mobile Number *' }}</label>
-                                            <div class="phone-input-wrapper">
-                                                <span class="phone-prefix">+91</span>
-                                                <input 
-                                                    type="tel" 
-                                                    maxlength="10" 
-                                                    [ngModel]="teamPhone()" 
-                                                    (ngModelChange)="onTeamPhoneInput($event)"
-                                                    placeholder="98XXXXXXXX" 
-                                                    class="invite-text-input">
-                                            </div>
-
-                                            <label class="invite-label" style="margin-top: 14px;">{{ translationService.getCurrentLanguage() === 'hi' ? 'असाइन मशीन (वैकल्पिक)' : 'Assigned Harvester (Optional)' }}</label>
-                                            <select [ngModel]="teamAssignedMachine()" (ngModelChange)="teamAssignedMachine.set($event)" class="invite-select-input">
-                                                <option value="">{{ translationService.getCurrentLanguage() === 'hi' ? '-- मशीन चुनें (कोई भी) --' : '-- Select Harvester (Optional) --' }}</option>
-                                                @for (harvester of harvesterService.harvesters(); track harvester) {
-                                                    <option [value]="harvester">{{ harvester }}</option>
-                                                }
-                                            </select>
-
-                                            <button 
-                                                type="button" 
-                                                class="team-generate-invite-btn" 
-                                                [disabled]="isSendingCollaboratorOtp() || teamPhone().length !== 10"
-                                                (click)="sendCollaboratorOtp()">
-                                                <mat-icon>chat</mat-icon>
-                                                <span>{{ isSendingCollaboratorOtp() 
-                                                    ? (translationService.getCurrentLanguage() === 'hi' ? 'WhatsApp OTP भेजा जा रहा है...' : 'Sending WhatsApp OTP...') 
-                                                    : (translationService.getCurrentLanguage() === 'hi' ? 'WhatsApp OTP भेजें' : 'Send WhatsApp OTP') }}</span>
-                                            </button>
+                                    <div class="invite-input-form">
+                                        <label class="invite-label">{{ translationService.getCurrentLanguage() === 'hi' ? 'सहयोगी का 10-अंकों का मोबाइल नंबर *' : 'Collaborator 10-digit Mobile Number *' }}</label>
+                                        <div class="phone-input-wrapper">
+                                            <span class="phone-prefix">+91</span>
+                                            <input 
+                                                type="tel" 
+                                                maxlength="10" 
+                                                [ngModel]="teamPhone()" 
+                                                (ngModelChange)="onTeamPhoneInput($event)"
+                                                placeholder="98XXXXXXXX" 
+                                                class="invite-text-input">
                                         </div>
-                                    }
 
-                                    <!-- STEP 2: ENTER OTP & VERIFY -->
-                                    @if (teamOtpStep() === 'verify') {
-                                        <div class="team-verify-box">
-                                            <div class="verify-target-row">
-                                                <div class="target-phone-info">
-                                                    <mat-icon>chat</mat-icon>
-                                                    <span>WhatsApp OTP: +91 {{ teamPhone() }}</span>
+                                        <!-- Real-time Account Verification Feedback -->
+                                        @if (accountCheckState() === 'checking') {
+                                            <div class="account-check-status is-checking">
+                                                <mat-icon>sync</mat-icon>
+                                                <span>{{ translationService.getCurrentLanguage() === 'hi' ? 'प्लेटफॉर्म पर अकाउंट जांचा जा रहा है...' : 'Checking platform account...' }}</span>
+                                            </div>
+                                        } @else if (accountCheckState() === 'found' && checkedAccountInfo(); as foundAcc) {
+                                            <div class="account-check-status is-found">
+                                                <mat-icon>verified</mat-icon>
+                                                <div class="account-found-text">
+                                                    <strong>{{ translationService.getCurrentLanguage() === 'hi' ? 'अकाउंट मिल गया' : 'Registered Account Found' }}</strong>
+                                                    <span>{{ foundAcc.name || 'उपयोगकर्ता' }} (+91 {{ foundAcc.phone }})</span>
                                                 </div>
-                                                <button type="button" class="change-phone-btn" (click)="resetCollaboratorOtpStep()">
-                                                    {{ translationService.getCurrentLanguage() === 'hi' ? 'नंबर बदलें' : 'Change Number' }}
-                                                </button>
                                             </div>
-
-                                            <p class="verify-instruction-txt">
-                                                {{ translationService.getCurrentLanguage() === 'hi'
-                                                    ? 'सहयोगी के WhatsApp पर 6-अंकों का OTP भेजा गया है। उनसे OTP पूछकर यहाँ दर्ज करें:'
-                                                    : 'A 6-digit OTP has been sent to the collaborator on WhatsApp. Enter the OTP below:' }}
-                                            </p>
-
-                                            <div class="otp-input-container">
-                                                <input 
-                                                    type="tel" 
-                                                    maxlength="6" 
-                                                    [ngModel]="collaboratorOtpInput()" 
-                                                    (ngModelChange)="onCollaboratorOtpInput($event)"
-                                                    placeholder="• • • • • •" 
-                                                    class="otp-input-large"
-                                                    autofocus>
+                                        } @else if (accountCheckState() === 'not_found' || accountCheckState() === 'error') {
+                                            <div class="account-check-status is-missing">
+                                                <mat-icon>error_outline</mat-icon>
+                                                <span>{{ accountCheckError() }}</span>
                                             </div>
+                                        }
 
-                                            <div class="otp-timer-action-row">
-                                                <span class="timer-countdown">
-                                                    <mat-icon>schedule</mat-icon>
-                                                    <span>{{ translationService.getCurrentLanguage() === 'hi' ? 'वैधता:' : 'Expires in:' }} {{ formattedCollaboratorCountdown() }}</span>
-                                                </span>
-                                                <button 
-                                                    type="button" 
-                                                    class="resend-otp-btn" 
-                                                    [disabled]="collaboratorResendCooldown() > 0 || isSendingCollaboratorOtp()"
-                                                    (click)="resendCollaboratorOtp()">
-                                                    @if (collaboratorResendCooldown() > 0) {
-                                                        <span>{{ translationService.getCurrentLanguage() === 'hi' ? 'पुनः भेजें (' + collaboratorResendCooldown() + 's)' : 'Resend (' + collaboratorResendCooldown() + 's)' }}</span>
-                                                    } @else {
-                                                        <span>{{ translationService.getCurrentLanguage() === 'hi' ? 'OTP पुनः भेजें' : 'Resend OTP' }}</span>
-                                                    }
-                                                </button>
-                                            </div>
-
-                                            <button 
-                                                type="button" 
-                                                class="verify-submit-btn" 
-                                                [disabled]="isVerifyingCollaboratorOtp() || collaboratorOtpInput().length !== 6"
-                                                (click)="verifyAndAddCollaborator()">
-                                                <mat-icon>how_to_reg</mat-icon>
-                                                <span>{{ isVerifyingCollaboratorOtp() 
-                                                    ? (translationService.getCurrentLanguage() === 'hi' ? 'सत्यापित हो रहा है...' : 'Verifying...') 
-                                                    : (translationService.getCurrentLanguage() === 'hi' ? 'सत्यापित करें और टीम में जोड़ें' : 'Verify OTP & Add to Fleet') }}</span>
-                                            </button>
-
-                                            <button 
-                                                type="button" 
-                                                class="whatsapp-direct-link-btn" 
-                                                (click)="openCollaboratorWhatsAppLink()">
-                                                <mat-icon>open_in_new</mat-icon>
-                                                <span>{{ translationService.getCurrentLanguage() === 'hi' ? 'WhatsApp चैट में संदेश खोलें / भेजें' : 'Open / Send in WhatsApp' }}</span>
-                                            </button>
+                                        <label class="invite-label" style="margin-top: 12px;">{{ translationService.getCurrentLanguage() === 'hi' ? 'सहयोगी का नाम (वैकल्पिक)' : 'Collaborator Name (Optional)' }}</label>
+                                        <div class="phone-input-wrapper" style="margin-bottom: 10px;">
+                                            <input 
+                                                type="text" 
+                                                [ngModel]="collaboratorName()" 
+                                                (ngModelChange)="collaboratorName.set($event)"
+                                                [placeholder]="translationService.getCurrentLanguage() === 'hi' ? 'उदा. रमेश ऑपरेटर' : 'e.g. Ramesh Operator'" 
+                                                class="invite-text-input">
                                         </div>
-                                    }
+
+                                        <label class="invite-label">{{ translationService.getCurrentLanguage() === 'hi' ? 'साझा हार्वेस्टर मशीन चुनें' : 'Select Shared Harvester Machine' }}</label>
+                                        <select [ngModel]="teamAssignedMachine()" (ngModelChange)="teamAssignedMachine.set($event)" class="invite-select-input">
+                                            <option value="">{{ translationService.getCurrentLanguage() === 'hi' ? '-- मशीन चुनें (वैकल्पिक) --' : '-- Select Harvester (Optional) --' }}</option>
+                                            @for (harvester of harvesterService.harvesters(); track harvester) {
+                                                <option [value]="harvester">{{ harvester }}</option>
+                                            }
+                                        </select>
+
+                                        <button 
+                                            type="button" 
+                                            class="team-generate-invite-btn" 
+                                            [disabled]="isSendingCollabRequest() || accountCheckState() === 'checking' || accountCheckState() === 'not_found' || accountCheckState() === 'error' || teamPhone().length !== 10"
+                                            (click)="sendTeamCollaborationRequest()">
+                                            <mat-icon>group_add</mat-icon>
+                                            <span>{{ isSendingCollabRequest() 
+                                                ? (translationService.getCurrentLanguage() === 'hi' ? 'सहयोग अनुरोध भेजा जा रहा है...' : 'Sending Request...') 
+                                                : (translationService.getCurrentLanguage() === 'hi' ? 'टीम सहयोग अनुरोध भेजें' : 'Send Team Collaboration Request') }}</span>
+                                        </button>
+                                    </div>
                                 </div>
                             </div>
                         }

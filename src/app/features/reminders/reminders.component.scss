@@ -1705,3 +1705,104 @@
   }
 }
 
+.reminder-creator-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  margin-top: 3px;
+  padding: 2px 7px;
+  border-radius: 9999px;
+  background: rgba(5, 150, 105, 0.1);
+  color: #047857;
+  font-size: 11px;
+  font-weight: 600;
+  width: fit-content;
+
+  mat-icon {
+    font-size: 12px;
+    width: 12px;
+    height: 12px;
+  }
+
+  [data-theme="dark"] & {
+    background: rgba(52, 211, 153, 0.16);
+    color: #6EE7B7;
+  }
+}
+
+.badge-view-only {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 5px 10px;
+  border-radius: 9999px;
+  background: #F1F5F9;
+  border: 1px solid #CBD5E1;
+  color: #475569;
+  font-size: 11.5px;
+  font-weight: 600;
+
+  mat-icon {
+    font-size: 14px;
+    width: 14px;
+    height: 14px;
+  }
+
+  [data-theme="dark"] & {
+    background: #1E293B;
+    border-color: #334155;
+    color: #94A3B8;
+  }
+}
+
+.lock-suffix-icon {
+  color: #059669;
+  font-size: 18px !important;
+  width: 18px !important;
+  height: 18px !important;
+  opacity: 0.85;
+  margin-right: 4px;
+
+  [data-theme="dark"] & {
+    color: #34D399;
+  }
+}
+
+.custom-mat-field.is-locked-field {
+  input[readonly] {
+    cursor: default;
+    color: var(--text-primary, #0F172A) !important;
+    -webkit-text-fill-color: var(--text-primary, #0F172A) !important;
+    font-weight: 600;
+    user-select: text;
+  }
+
+  .mat-mdc-text-field-wrapper {
+    background-color: rgba(240, 253, 244, 0.7) !important;
+  }
+
+  .mdc-notched-outline__leading,
+  .mdc-notched-outline__notch,
+  .mdc-notched-outline__trailing {
+    border-color: #86EFAC !important;
+  }
+
+  [data-theme="dark"] & {
+    input[readonly] {
+      color: #F1F5F9 !important;
+      -webkit-text-fill-color: #F1F5F9 !important;
+    }
+
+    .mat-mdc-text-field-wrapper {
+      background-color: #1E293B !important;
+    }
+
+    .mdc-notched-outline__leading,
+    .mdc-notched-outline__notch,
+    .mdc-notched-outline__trailing {
+      border-color: rgba(52, 211, 153, 0.4) !important;
+    }
+  }
+}
+
+

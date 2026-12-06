@@ -1,11 +1,7 @@
 import { Component, OnInit, signal, computed, effect, ViewEncapsulation, inject } from '@angular/core';
-import { CommonModule } from '@angular/common';
+import { DecimalPipe } from '@angular/common';
 import { Router } from '@angular/router';
-import { FormsModule } from '@angular/forms';
-import { MatCardModule } from '@angular/material/card';
-import { MatButtonModule } from '@angular/material/button';
 import { MatIconModule } from '@angular/material/icon';
-import { MatGridListModule } from '@angular/material/grid-list';
 import { MatDialog, MatDialogModule } from '@angular/material/dialog';
 import { RecordsService, Record } from '../../core/services/records.service';
 import { SeasonService } from '../../core/services/season.service';
@@ -19,8 +15,8 @@ import { DashboardSkeletonComponent } from '../../shared/components/skeleton/das
 import { FilterDrawerComponent } from '../../shared/components/filter-drawer/filter-drawer.component';
 import { DateTimePickerDialogComponent, DateTimePickerResult } from '../../shared/components/date-time-picker-dialog/date-time-picker-dialog.component';
 import { AppNavigationService } from '../../core/services/app-navigation.service';
+import { FleetService } from '../../core/services/fleet.service';
 import { parseDate, formatDateDisplay, formatDateForInput, normalizeDateToKey } from '../../core/utils/date.utils';
-import { formatIndianCurrency, formatIndianNumber } from '../../core/utils/number.utils';
 import { 
   DashboardDateFilter, 
   ChartMetricMode, 
@@ -30,7 +26,6 @@ import {
   HarvesterStat, 
   RecoveryOverview 
 } from './dashboard.interface';
-import { DASHBOARD_CONSTANTS } from './dashboard.constants';
 
 interface Stats {
   totalRecords: number;
@@ -46,12 +41,9 @@ interface Stats {
   selector: 'app-dashboard',
   standalone: true,
   imports: [
-    CommonModule,
-    FormsModule,
-    MatCardModule,
-    MatButtonModule,
+    DecimalPipe,
     MatIconModule,
-    MatGridListModule,
+    MatDialogModule,
     DashboardSkeletonComponent,
     FilterDrawerComponent
   ],
@@ -61,6 +53,7 @@ interface Stats {
 })
 export class DashboardComponent implements OnInit {
   public userService = inject(UserService);
+  public fleetService = inject(FleetService);
 
   // Business / Company Name for stylish hero header
   companyName = computed(() => {
@@ -112,13 +105,20 @@ export class DashboardComponent implements OnInit {
     return name || 'Operator';
   });
 
-  // Dual & Harvester Filter State (Unified with Records screen)
+  // Dual, Team & Harvester Filter State (Unified with Records screen)
   selectedDateFilter = signal<DashboardDateFilter>('all');
   selectedSeasonFilter = signal<string>('all');
   selectedHarvesterFilter = signal<string>('all');
+  selectedTeamFilter = signal<string>('all');
   private userManuallySelectedSeason = false;
   isDateFilterOpen = signal<boolean>(false);
   isSeasonFilterOpen = signal<boolean>(false);
+
+  // Team-scoped records base
+  teamScopedRecords = computed(() => {
+    const scope = this.selectedTeamFilter();
+    return this.recordsService.records().filter(r => this.fleetService.matchesTeamScopeFilter(r, scope));
+  });
 
   // Filter Drawer State
   isFilterPanelOpen = signal<boolean>(false);
@@ -132,7 +132,7 @@ export class DashboardComponent implements OnInit {
     if (list && list.length > 0) {
       return list;
     }
-    const allRecords = this.recordsService.records();
+    const allRecords = this.teamScopedRecords();
     const set = new Set<string>();
     allRecords.forEach(r => {
       const h = (r.harvester || '').trim();
@@ -145,6 +145,7 @@ export class DashboardComponent implements OnInit {
   // Active filter count for badge
   activeFilterCount = computed(() => {
     let count = 0;
+    if (this.selectedTeamFilter() !== 'all') count++;
     if (this.selectedDateFilter() !== 'all') count++;
     if (this.selectedSeasonFilter() !== 'all') count++;
     if (this.selectedHarvesterFilter() !== 'all') count++;
@@ -174,7 +175,7 @@ export class DashboardComponent implements OnInit {
 
   // Count of promised settlement records due today
   dueTodaySettlementCount = computed(() => {
-    const allRecords = this.recordsService.records();
+    const allRecords = this.teamScopedRecords();
     const today = new Date();
     const todayKey = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}`;
     return allRecords.filter(r => {
@@ -237,7 +238,7 @@ export class DashboardComponent implements OnInit {
   // Records filtered by the chosen date filter option
   recordsByDate = computed(() => {
     const filter = this.selectedDateFilter();
-    const allRecords = this.recordsService.records();
+    const allRecords = this.teamScopedRecords();
 
     if (filter === 'all') {
       return allRecords;
@@ -333,7 +334,7 @@ export class DashboardComponent implements OnInit {
   activeSeasonStats = computed(() => {
     const defaultSeason = this.seasonService.defaultSeason();
     if (!defaultSeason) return { totalRecords: 0, totalLand: 0, totalPayment: 0, totalPending: 0, averageRate: 0, avgLandPerRecord: 0 };
-    const seasonRecords = this.recordsService.records().filter(r => {
+    const seasonRecords = this.teamScopedRecords().filter(r => {
       const s = this.seasonService.getSeasonForRecord(r);
       return s?.id === defaultSeason.id || r.seasonId === defaultSeason.id;
     });
@@ -744,6 +745,12 @@ export class DashboardComponent implements OnInit {
   ) {
     this.updatePeriodCounts();
 
+    // Keep drawer period counts synced with team scope & records updates
+    effect(() => {
+      this.teamScopedRecords();
+      this.updatePeriodCounts();
+    });
+
     // Default season synchronization from Settings
     effect(() => {
       const defSeason = this.seasonService.defaultSeason();
@@ -994,14 +1001,34 @@ export class DashboardComponent implements OnInit {
     return filter;
   }
 
+  selectTeamOption(option: string): void {
+    this.selectedTeamFilter.set(option || 'all');
+    this.activeBar.set(null);
+    this.activeSeasonBar.set(null);
+    this.activeMachineBar.set(null);
+  }
+
+  getSelectedTeamFilterLabel(): string {
+    const isHi = this.languageService.getCurrentLanguage() === 'hi';
+    const val = this.selectedTeamFilter();
+    if (!val || val === 'all') {
+      return isHi ? 'सबके डेटा (टीम)' : 'All Team Data';
+    }
+    if (val === 'mine') {
+      return isHi ? 'सिर्फ मेरा डेटा' : 'My Data Only';
+    }
+    const member = this.fleetService.teamFilterMembers().find(m => m.id === val);
+    return member ? member.label : (isHi ? 'टीम सदस्य' : 'Team Member');
+  }
+
   getHarvesterRecordCount(harvester: string): number {
-    const recs = this.recordsService.records();
+    const recs = this.teamScopedRecords();
     if (harvester === 'all') return recs.length;
     return recs.filter(r => (r.harvester || 'Harvester 1').trim().toLowerCase() === harvester.trim().toLowerCase()).length;
   }
 
   getSeasonRecordCount(seasonId?: string): number {
-    const all = this.recordsService.records();
+    const all = this.teamScopedRecords();
     if (!seasonId || seasonId === 'all') {
       return all.length;
     }
@@ -1018,6 +1045,7 @@ export class DashboardComponent implements OnInit {
     const defSeason = this.seasonService.defaultSeason();
     this.selectedSeasonFilter.set(defSeason?.id || 'all');
     this.selectedHarvesterFilter.set('all');
+    this.selectedTeamFilter.set('all');
     this.customStartDate.set('');
     this.customEndDate.set('');
     this.isDateFilterOpen.set(false);
@@ -1101,7 +1129,7 @@ export class DashboardComponent implements OnInit {
     const monthStart = todayStart - (30 * oneDayMs);
     const todayEnd = todayStart + oneDayMs - 1;
 
-    const records = this.recordsService.records();
+    const records = this.teamScopedRecords();
 
     let today = 0;
     let yesterday = 0;

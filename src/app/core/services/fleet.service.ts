@@ -8,22 +8,49 @@ import {
   collection,
   query,
   where,
+  limit,
   getDocs,
   deleteDoc,
   onSnapshot,
   type Unsubscribe
 } from 'firebase/firestore';
 import { Auth } from '@angular/fire/auth';
-import { FleetGroup, FleetMember, FleetInvite, UserFleetRole } from '../models/fleet.model';
-import { Record } from '../models/record.model';
+import {
+  FleetGroup,
+  FleetMember,
+  FleetMemberStatus,
+  UserFleetRole
+} from '../models/fleet.model';
+import { Record as HarvestCuttingRecord } from '../models/record.model';
+import { Reminder } from '../models/reminder.model';
 import { UserService } from '../../services/user/user-service';
 import { HarvesterService } from './harvester.service';
 
 export interface CollaboratorJoinInfo {
   fleetId: string;
+  ownerUid: string;
   ownerName: string;
+  ownerPhone?: string;
   businessName: string;
   assignedHarvester?: string;
+  status: FleetMemberStatus;
+  invitedAt?: string;
+}
+
+export interface AccountLookupResult {
+  exists: boolean;
+  uid?: string;
+  name?: string;
+  phone?: string;
+  businessName?: string;
+}
+
+export interface TeamFilterMemberOption {
+  id: string;
+  uid: string;
+  label: string;
+  phone?: string;
+  role: UserFleetRole;
 }
 
 @Injectable({
@@ -38,10 +65,65 @@ export class FleetService implements OnDestroy {
   // If user is a collaborator, the assigned harvester machine
   public assignedHarvester = signal<string>('');
 
-  // Real-time notification/modal for collaborator when joined by owner
+  // True when user is a collaborator with an assigned shared harvester machine
+  public hasAssignedHarvesterLock = computed(
+    () => this.isCollaborator() && this.assignedHarvester().trim().length > 0
+  );
+
+  // True whenever user is part of a team (as collaborator or owner with collaborators)
+  public hasTeamCollaboration = computed(() => {
+    if (this.isCollaborator()) return true;
+    const fleet = this.activeFleet();
+    const members = fleet?.members || [];
+    return members.some((m) => m.role === 'collaborator' && m.status !== 'declined');
+  });
+
+  // Accepted team members + owner list for filter UI
+  public teamFilterMembers = computed<TeamFilterMemberOption[]>(() => {
+    const fleet = this.activeFleet();
+    if (!fleet) return [];
+
+    const list: TeamFilterMemberOption[] = [];
+    const seen = new Set<string>();
+
+    const ownerPhone = this.normalizePhone(fleet.ownerPhone);
+    const ownerUid = fleet.ownerUid || fleet.id;
+    if (ownerUid) {
+      seen.add(ownerUid);
+      list.push({
+        id: `uid:${ownerUid}`,
+        uid: ownerUid,
+        label: fleet.ownerName || 'मालिक / Owner',
+        phone: ownerPhone || undefined,
+        role: 'owner'
+      });
+    }
+
+    for (const member of fleet.members || []) {
+      if (member.role === 'owner') continue;
+      if (member.status === 'declined') continue;
+      const mPhone = this.normalizePhone(member.phone);
+      const key = member.uid || (mPhone ? `phone_${mPhone}` : '');
+      if (!key || seen.has(key)) continue;
+      seen.add(key);
+
+      list.push({
+        id: member.uid && !member.uid.startsWith('collab_') ? `uid:${member.uid}` : (mPhone ? `phone:${mPhone}` : `uid:${key}`),
+        uid: member.uid,
+        label: member.name || (mPhone ? `सदस्य (${mPhone.slice(-4)})` : 'टीम सदस्य'),
+        phone: mPhone || undefined,
+        role: 'collaborator'
+      });
+    }
+
+    return list;
+  });
+
+  // Real-time collaboration invitation / acceptance prompt modal
   public newCollaboratorJoinModal = signal<CollaboratorJoinInfo | null>(null);
 
   private memberUnsubscribe: Unsubscribe | null = null;
+  private ownerFleetUnsubscribe: Unsubscribe | null = null;
   private userDocUnsubscribe: Unsubscribe | null = null;
 
   constructor(
@@ -50,6 +132,13 @@ export class FleetService implements OnDestroy {
     private userService: UserService,
     private harvesterService: HarvesterService
   ) {}
+
+  private normalizePhone(raw: unknown): string {
+    if (!raw) return '';
+    const digits = String(raw).replace(/\D/g, '');
+    if (digits.length < 10) return '';
+    return digits.slice(-10);
+  }
 
   /**
    * Extract reliable 10-digit phone number for current user from any available source
@@ -60,27 +149,23 @@ export class FleetService implements OnDestroy {
     const uid = user?.uid || profile?.uid || '';
 
     // 1. Profile phone
-    if (profile?.phone) {
-      const p = String(profile.phone).replace(/\D/g, '').slice(-10);
-      if (p.length === 10) return p;
-    }
+    const p1 = this.normalizePhone(profile?.phone);
+    if (p1.length === 10) return p1;
 
     // 2. Firebase Auth phoneNumber
-    if (user?.phoneNumber) {
-      const p = user.phoneNumber.replace(/\D/g, '').slice(-10);
-      if (p.length === 10) return p;
-    }
+    const p2 = this.normalizePhone(user?.phoneNumber);
+    if (p2.length === 10) return p2;
 
     // 3. Email alias: 9876543210@harvester.app
     if (user?.email && user.email.includes('@harvester.app')) {
-      const p = user.email.split('@')[0].replace(/\D/g, '').slice(-10);
-      if (p.length === 10) return p;
+      const p3 = this.normalizePhone(user.email.split('@')[0]);
+      if (p3.length === 10) return p3;
     }
 
     // 4. UID format: phone_9876543210
     if (uid && uid.startsWith('phone_')) {
-      const p = uid.replace('phone_', '').replace(/\D/g, '').slice(-10);
-      if (p.length === 10) return p;
+      const p4 = this.normalizePhone(uid.replace('phone_', ''));
+      if (p4.length === 10) return p4;
     }
 
     // 5. LocalStorage keys
@@ -93,10 +178,8 @@ export class FleetService implements OnDestroy {
       ];
       for (const k of keys) {
         const val = localStorage.getItem(k);
-        if (val) {
-          const p = val.replace(/\D/g, '').slice(-10);
-          if (p.length === 10) return p;
-        }
+        const p5 = this.normalizePhone(val);
+        if (p5.length === 10) return p5;
       }
     }
 
@@ -104,12 +187,79 @@ export class FleetService implements OnDestroy {
   }
 
   /**
-   * Start real-time Firestore listener on user's phone index.
-   * If the owner adds or updates this collaborator, the pop-up modal triggers immediately in real-time!
+   * Check whether a registered account exists on the platform for the given 10-digit phone number.
    */
-  startRealtimeCollaboratorListener(): void {
-    const cleanPhone = this.getCleanUserPhone();
-    const uid = this.auth.currentUser?.uid;
+  async checkRegisteredAccountByPhone(targetPhone: string): Promise<AccountLookupResult> {
+    const cleanPhone = this.normalizePhone(targetPhone);
+    if (cleanPhone.length !== 10 || !/^[6-9]\d{9}$/.test(cleanPhone)) {
+      return { exists: false };
+    }
+
+    const isGenuineUserDoc = (data: any): boolean => {
+      if (!data || typeof data !== 'object') return false;
+      return Boolean(
+        data['uid'] ||
+        data['createdAt'] ||
+        data['lastLoginAt'] ||
+        (data['name'] && data['phone'])
+      );
+    };
+
+    try {
+      // 1. Direct phone-based user doc (WhatsApp/Phone auth)
+      const directRef = doc(this.firestore, `users/phone_${cleanPhone}`);
+      const directSnap = await getDoc(directRef);
+      if (directSnap.exists()) {
+        const data = directSnap.data();
+        if (isGenuineUserDoc(data)) {
+          return {
+            exists: true,
+            uid: (data?.['uid'] as string) || directSnap.id,
+            name: (data?.['name'] as string) || '',
+            phone: cleanPhone,
+            businessName: (data?.['businessName'] as string) || ''
+          };
+        }
+      }
+
+      // 2. Query users collection by various phone formats
+      const usersRef = collection(this.firestore, 'users');
+      const phoneVariants = [cleanPhone, `+91${cleanPhone}`, `91${cleanPhone}`];
+
+      for (const variant of phoneVariants) {
+        const q = query(usersRef, where('phone', '==', variant), limit(1));
+        const snap = await getDocs(q);
+        if (!snap.empty) {
+          const docSnap = snap.docs[0];
+          const data = docSnap.data();
+          if (isGenuineUserDoc(data)) {
+            return {
+              exists: true,
+              uid: (data?.['uid'] as string) || docSnap.id,
+              name: (data?.['name'] as string) || '',
+              phone: cleanPhone,
+              businessName: (data?.['businessName'] as string) || ''
+            };
+          }
+        }
+      }
+    } catch (e: any) {
+      console.warn('Error checking user account by phone:', e?.message || e);
+      throw new Error('अकाउंट जांचने में समस्या आई। कृपया इंटरनेट कनेक्शन जांचें और पुनः प्रयास करें।');
+    }
+
+    return { exists: false };
+  }
+
+  /**
+   * Start real-time Firestore listener on user's phone index.
+   * - If owner sends a pending request -> shows Accept / Decline prompt modal (does NOT auto-join).
+   * - If status is accepted -> activates collaborator mode & syncs assigned harvester.
+   * - If status is declined or removed -> clears prompt & reverts collaborator to owner mode.
+   */
+  startRealtimeCollaboratorListener(phoneOverride?: string): void {
+    const cleanPhone = this.normalizePhone(phoneOverride) || this.getCleanUserPhone();
+    const uid = this.auth.currentUser?.uid || this.userService.userProfile()?.uid;
 
     if (this.memberUnsubscribe) {
       this.memberUnsubscribe();
@@ -122,126 +272,439 @@ export class FleetService implements OnDestroy {
 
     try {
       const phoneMapRef = doc(this.firestore, `fleet_members_by_phone/${cleanPhone}`);
-      this.memberUnsubscribe = onSnapshot(phoneMapRef, async (snap) => {
-        if (snap.exists()) {
-          const data = snap.data();
-          const fleetId = data?.['fleetId'];
-          if (!fleetId) return;
-
-          const currentRole = this.currentRole();
-          const currentFleet = this.activeFleet();
-          const alreadyAcked = localStorage.getItem(`fleet_join_ack_${fleetId}`) === 'true';
-
-          // If already acknowledged and active in this fleet, just update machine if changed
-          if (currentRole === 'collaborator' && currentFleet?.id === fleetId && alreadyAcked) {
-            const machine = data?.['assignedHarvester'] || '';
-            if (machine && machine !== this.assignedHarvester()) {
-              this.assignedHarvester.set(machine);
-              if (uid) localStorage.setItem(`harvester_assigned_machine_${uid}`, machine);
+      this.memberUnsubscribe = onSnapshot(
+        phoneMapRef,
+        async (snap) => {
+          if (!snap.exists()) {
+            const currentModal = this.newCollaboratorJoinModal();
+            if (currentModal) {
+              this.newCollaboratorJoinModal.set(null);
+            }
+            if (this.currentRole() === 'collaborator') {
+              await this.revertToOwnerState(uid);
             }
             return;
           }
 
-          // New collaboration or unacknowledged assignment!
-          // Trigger the instant popup modal!
-          this.newCollaboratorJoinModal.set({
-            fleetId,
-            ownerName: data?.['ownerName'] || 'हार्वेस्टर मालिक',
-            businessName: data?.['businessName'] || 'हार्वेस्टर दल',
-            assignedHarvester: data?.['assignedHarvester'] || ''
-          });
-        } else {
-          // If phone mapping was removed by owner, revert collaborator back to owner
-          if (this.currentRole() === 'collaborator') {
-            if (uid) {
-              localStorage.setItem(`harvester_role_${uid}`, 'owner');
-              localStorage.removeItem(`harvester_fleet_${uid}`);
-              localStorage.removeItem(`harvester_assigned_machine_${uid}`);
+          const data = snap.data();
+          const fleetId = data?.['fleetId'] as string | undefined;
+          if (!fleetId) return;
+
+          // Legacy records without explicit status: accepted only if already acked locally
+          const rawStatus = data?.['status'] as FleetMemberStatus | undefined;
+          const alreadyAcked =
+            typeof localStorage !== 'undefined' &&
+            localStorage.getItem(`fleet_join_ack_${fleetId}`) === 'true';
+          const effectiveStatus: FleetMemberStatus =
+            rawStatus || (alreadyAcked ? 'accepted' : 'pending');
+
+          if (effectiveStatus === 'pending') {
+            // Do NOT promote to collaborator until user clicks Accept
+            if (this.currentRole() === 'collaborator' && this.activeFleet()?.id === fleetId) {
+              await this.revertToOwnerState(uid);
             }
-            this.currentRole.set('owner');
-            this.activeFleet.set(null);
-            this.assignedHarvester.set('');
-            await this.loadFleetContext();
+            this.newCollaboratorJoinModal.set({
+              fleetId,
+              ownerUid: (data?.['ownerUid'] as string) || fleetId,
+              ownerName: (data?.['ownerName'] as string) || 'हार्वेस्टर मालिक',
+              ownerPhone: this.normalizePhone(data?.['ownerPhone']) || '',
+              businessName: (data?.['businessName'] as string) || 'हार्वेस्टर दल',
+              assignedHarvester: (data?.['assignedHarvester'] as string) || '',
+              status: 'pending',
+              invitedAt: data?.['invitedAt'] || data?.['addedAt'] || ''
+            });
+            return;
           }
+
+          if (effectiveStatus === 'declined') {
+            const modal = this.newCollaboratorJoinModal();
+            if (modal?.fleetId === fleetId) {
+              this.newCollaboratorJoinModal.set(null);
+            }
+            if (this.currentRole() === 'collaborator' && this.activeFleet()?.id === fleetId) {
+              await this.revertToOwnerState(uid);
+            }
+            return;
+          }
+
+          // effectiveStatus === 'accepted'
+          const modal = this.newCollaboratorJoinModal();
+          if (modal?.fleetId === fleetId) {
+            this.newCollaboratorJoinModal.set(null);
+          }
+
+          const machine = (data?.['assignedHarvester'] as string) || '';
+          const alreadyActiveInFleet =
+            this.currentRole() === 'collaborator' && this.activeFleet()?.id === fleetId;
+
+          if (alreadyActiveInFleet) {
+            if (machine !== this.assignedHarvester()) {
+              this.assignedHarvester.set(machine);
+              if (uid) {
+                if (machine) {
+                  localStorage.setItem(`harvester_assigned_machine_${uid}`, machine);
+                } else {
+                  localStorage.removeItem(`harvester_assigned_machine_${uid}`);
+                }
+              }
+              const fleetHarvesters = this.activeFleet()?.harvesters || [];
+              if (fleetHarvesters.length > 0 && machine) {
+                await this.harvesterService.setHarvesters(fleetHarvesters, machine);
+              }
+            }
+            return;
+          }
+
+          await this.activateCollaboratorFleet(fleetId, machine, {
+            ownerName: data?.['ownerName'],
+            ownerPhone: data?.['ownerPhone'],
+            businessName: data?.['businessName']
+          });
+        },
+        (error) => {
+          console.debug('Phone mapping real-time listener error:', error);
         }
-      }, (error) => {
-        console.debug('Phone mapping real-time listener error:', error);
-      });
+      );
     } catch (e) {
       console.debug('Error setting up collaborator real-time listener:', e);
     }
   }
 
   /**
-   * Collaborator acknowledges joining the fleet via the pop-up modal.
-   * Immediately reconfigures role, harvesters, and fleet context.
+   * Real-time listener for owner's fleet_groups document so member accept/decline updates appear immediately.
    */
-  async acknowledgeCollaboratorJoin(): Promise<void> {
-    const modalData = this.newCollaboratorJoinModal();
-    if (!modalData) return;
+  private startRealtimeOwnerFleetListener(ownerUid: string): void {
+    if (this.ownerFleetUnsubscribe) {
+      this.ownerFleetUnsubscribe();
+      this.ownerFleetUnsubscribe = null;
+    }
 
-    const uid = this.auth.currentUser?.uid;
-    const fleetId = modalData.fleetId;
+    if (!ownerUid || this.currentRole() !== 'owner') return;
 
-    // 1. Mark as acknowledged locally
-    localStorage.setItem(`fleet_join_ack_${fleetId}`, 'true');
+    try {
+      const fleetRef = doc(this.firestore, `fleet_groups/${ownerUid}`);
+      this.ownerFleetUnsubscribe = onSnapshot(
+        fleetRef,
+        (snap) => {
+          if (!snap.exists() || this.currentRole() !== 'owner') return;
+          const fleetData = { id: snap.id, ...snap.data() } as FleetGroup;
+          this.activeFleet.set(fleetData);
+          if (typeof localStorage !== 'undefined') {
+            localStorage.setItem(`harvester_fleet_${ownerUid}`, JSON.stringify(fleetData));
+          }
+        },
+        (err) => {
+          console.debug('Owner fleet listener error:', err);
+        }
+      );
+    } catch {}
+  }
 
-    // 2. Fetch the fleet group details
+  private async revertToOwnerState(uid?: string): Promise<void> {
+    if (uid && typeof localStorage !== 'undefined') {
+      localStorage.setItem(`harvester_role_${uid}`, 'owner');
+      localStorage.removeItem(`harvester_fleet_${uid}`);
+      localStorage.removeItem(`harvester_assigned_machine_${uid}`);
+    }
+    this.currentRole.set('owner');
+    this.activeFleet.set(null);
+    this.assignedHarvester.set('');
+    await this.loadFleetContext();
+  }
+
+  private async activateCollaboratorFleet(
+    fleetId: string,
+    machine: string,
+    fallbackMeta?: { ownerName?: string; ownerPhone?: string; businessName?: string }
+  ): Promise<void> {
+    const uid = this.auth.currentUser?.uid || this.userService.userProfile()?.uid;
+
+    if (this.ownerFleetUnsubscribe) {
+      this.ownerFleetUnsubscribe();
+      this.ownerFleetUnsubscribe = null;
+    }
+
+    let fleetData: FleetGroup;
     try {
       const fleetRef = doc(this.firestore, `fleet_groups/${fleetId}`);
       const fleetSnap = await getDoc(fleetRef);
-      let fleetData: FleetGroup;
       if (fleetSnap.exists()) {
         fleetData = { id: fleetSnap.id, ...fleetSnap.data() } as FleetGroup;
       } else {
         fleetData = {
           id: fleetId,
           ownerUid: fleetId,
-          ownerName: modalData.ownerName,
-          ownerPhone: '',
-          businessName: modalData.businessName,
-          harvesters: ['Harvester 1'],
+          ownerName: fallbackMeta?.ownerName || 'हार्वेस्टर मालिक',
+          ownerPhone: fallbackMeta?.ownerPhone || '',
+          businessName: fallbackMeta?.businessName || 'हार्वेस्टर दल',
+          harvesters: machine ? [machine] : ['Harvester 1'],
           members: [],
           createdAt: new Date().toISOString(),
           updatedAt: new Date().toISOString()
         };
       }
+    } catch {
+      fleetData = {
+        id: fleetId,
+        ownerUid: fleetId,
+        ownerName: fallbackMeta?.ownerName || 'हार्वेस्टर मालिक',
+        ownerPhone: fallbackMeta?.ownerPhone || '',
+        businessName: fallbackMeta?.businessName || 'हार्वेस्टर दल',
+        harvesters: machine ? [machine] : ['Harvester 1'],
+        members: [],
+        createdAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString()
+      };
+    }
 
-      // 3. Set collaborator role & fleet in signals & cache
-      this.currentRole.set('collaborator');
-      this.activeFleet.set(fleetData);
-      this.assignedHarvester.set(modalData.assignedHarvester || '');
+    const cleanPhone = this.getCleanUserPhone();
+    const myMember = (fleetData.members || []).find(
+      (m) => (uid && m.uid === uid) || (cleanPhone && this.normalizePhone(m.phone) === cleanPhone)
+    );
+    const resolvedMachine = machine || myMember?.assignedHarvester || '';
 
-      if (uid) {
-        localStorage.setItem(`harvester_role_${uid}`, 'collaborator');
-        localStorage.setItem(`harvester_fleet_${uid}`, JSON.stringify(fleetData));
-        if (modalData.assignedHarvester) {
-          localStorage.setItem(`harvester_assigned_machine_${uid}`, modalData.assignedHarvester);
+    this.currentRole.set('collaborator');
+    this.activeFleet.set(fleetData);
+    this.assignedHarvester.set(resolvedMachine);
+
+    if (uid && typeof localStorage !== 'undefined') {
+      localStorage.setItem(`harvester_role_${uid}`, 'collaborator');
+      localStorage.setItem(`harvester_fleet_${uid}`, JSON.stringify(fleetData));
+      localStorage.setItem(`fleet_join_ack_${fleetId}`, 'true');
+      if (resolvedMachine) {
+        localStorage.setItem(`harvester_assigned_machine_${uid}`, resolvedMachine);
+      } else {
+        localStorage.removeItem(`harvester_assigned_machine_${uid}`);
+      }
+    }
+
+    const availableMachines =
+      fleetData.harvesters && fleetData.harvesters.length > 0
+        ? fleetData.harvesters
+        : resolvedMachine
+        ? [resolvedMachine]
+        : [];
+    if (availableMachines.length > 0) {
+      await this.harvesterService.setHarvesters(
+        availableMachines,
+        resolvedMachine || availableMachines[0]
+      );
+    }
+  }
+
+  /**
+   * User clicks Accept on the collaboration prompt modal.
+   * Updates status to 'accepted' in Firestore, switches user into collaborator role,
+   * and binds their assigned harvester machine.
+   */
+  async acceptCollaborationInvite(): Promise<void> {
+    const modalData = this.newCollaboratorJoinModal();
+    if (!modalData) return;
+
+    const profile = this.userService.userProfile();
+    const uid = this.auth.currentUser?.uid || profile?.uid;
+    const cleanPhone = this.getCleanUserPhone();
+    const fleetId = modalData.fleetId;
+    const nowIso = new Date().toISOString();
+
+    try {
+      if (typeof localStorage !== 'undefined') {
+        localStorage.setItem(`fleet_join_ack_${fleetId}`, 'true');
+      }
+
+      // 1. Update phone index status to 'accepted'
+      if (cleanPhone) {
+        try {
+          const phoneMapRef = doc(this.firestore, `fleet_members_by_phone/${cleanPhone}`);
+          await setDoc(
+            phoneMapRef,
+            {
+              status: 'accepted',
+              memberUid: uid || `phone_${cleanPhone}`,
+              memberPhone: cleanPhone,
+              memberName: profile?.name || `ऑपरेटर (${cleanPhone.slice(-4)})`,
+              acceptedAt: nowIso,
+              updatedAt: nowIso
+            },
+            { merge: true }
+          );
+        } catch {}
+      }
+
+      // 2. Update member record in fleet_groups/{fleetId}
+      try {
+        const fleetRef = doc(this.firestore, `fleet_groups/${fleetId}`);
+        const fleetSnap = await getDoc(fleetRef);
+        if (fleetSnap.exists()) {
+          const fleetData = fleetSnap.data() as FleetGroup;
+          const existingMembers = Array.isArray(fleetData.members) ? [...fleetData.members] : [];
+          const memberPhone = cleanPhone || '';
+          const resolvedName =
+            profile?.name ||
+            existingMembers.find((m) => this.normalizePhone(m.phone) === memberPhone)?.name ||
+            `ऑपरेटर (${memberPhone.slice(-4) || 'Team'})`;
+
+          let matched = false;
+          const updatedMembers: FleetMember[] = existingMembers.map((m) => {
+            const matches =
+              (uid && m.uid === uid) ||
+              (memberPhone && this.normalizePhone(m.phone) === memberPhone);
+            if (matches) {
+              matched = true;
+              return {
+                ...m,
+                uid: uid || m.uid,
+                name: profile?.name || m.name || resolvedName,
+                phone: memberPhone || m.phone,
+                assignedHarvester: modalData.assignedHarvester || m.assignedHarvester || '',
+                status: 'accepted',
+                joinedAt: nowIso
+              };
+            }
+            return m;
+          });
+
+          if (!matched && uid) {
+            updatedMembers.push({
+              uid,
+              name: resolvedName,
+              phone: memberPhone,
+              role: 'collaborator',
+              assignedHarvester: modalData.assignedHarvester || '',
+              status: 'accepted',
+              invitedAt: modalData.invitedAt || nowIso,
+              joinedAt: nowIso
+            });
+          }
+
+          await setDoc(
+            fleetRef,
+            {
+              members: updatedMembers,
+              updatedAt: nowIso
+            },
+            { merge: true }
+          );
         }
+      } catch (err) {
+        console.debug('Could not update fleet_groups member on accept:', err);
       }
 
-      // 4. Set harvesters in harvesterService to match owner's fleet
-      if (fleetData.harvesters && fleetData.harvesters.length > 0) {
-        await this.harvesterService.setHarvesters(
-          fleetData.harvesters,
-          modalData.assignedHarvester || fleetData.harvesters[0]
-        );
-      }
-
-      // 5. Update user profile document in Firestore
+      // 3. Persist joinedFleetId on user document
       if (uid) {
         try {
           const userRef = doc(this.firestore, `users/${uid}`);
-          await setDoc(userRef, {
-            joinedFleetId: fleetId,
-            fleetRole: 'collaborator'
-          }, { merge: true });
+          await setDoc(
+            userRef,
+            {
+              joinedFleetId: fleetId,
+              fleetRole: 'collaborator',
+              assignedHarvester: modalData.assignedHarvester || ''
+            },
+            { merge: true }
+          );
         } catch {}
       }
+
+      // 4. Activate collaborator mode & sync harvesters
+      await this.activateCollaboratorFleet(fleetId, modalData.assignedHarvester || '', {
+        ownerName: modalData.ownerName,
+        ownerPhone: modalData.ownerPhone,
+        businessName: modalData.businessName
+      });
     } catch (e) {
-      console.error('Error acknowledging collaborator join:', e);
+      console.error('Error accepting collaborator invite:', e);
     } finally {
       this.newCollaboratorJoinModal.set(null);
+    }
+  }
+
+  /**
+   * User clicks Decline on the collaboration prompt modal.
+   * Marks invite as 'declined' and keeps user as independent owner.
+   */
+  async declineCollaborationInvite(): Promise<void> {
+    const modalData = this.newCollaboratorJoinModal();
+    if (!modalData) return;
+
+    const profile = this.userService.userProfile();
+    const uid = this.auth.currentUser?.uid || profile?.uid;
+    const cleanPhone = this.getCleanUserPhone();
+    const fleetId = modalData.fleetId;
+    const nowIso = new Date().toISOString();
+
+    this.newCollaboratorJoinModal.set(null);
+
+    try {
+      if (cleanPhone) {
+        try {
+          const phoneMapRef = doc(this.firestore, `fleet_members_by_phone/${cleanPhone}`);
+          await setDoc(
+            phoneMapRef,
+            {
+              status: 'declined',
+              declinedAt: nowIso,
+              updatedAt: nowIso
+            },
+            { merge: true }
+          );
+        } catch {}
+      }
+
+      try {
+        const fleetRef = doc(this.firestore, `fleet_groups/${fleetId}`);
+        const fleetSnap = await getDoc(fleetRef);
+        if (fleetSnap.exists()) {
+          const fleetData = fleetSnap.data() as FleetGroup;
+          const updatedMembers = (fleetData.members || []).map((m) => {
+            const matches =
+              (uid && m.uid === uid) ||
+              (cleanPhone && this.normalizePhone(m.phone) === cleanPhone);
+            if (matches) {
+              return {
+                ...m,
+                status: 'declined' as FleetMemberStatus,
+                declinedAt: nowIso
+              };
+            }
+            return m;
+          });
+          await setDoc(
+            fleetRef,
+            {
+              members: updatedMembers,
+              updatedAt: nowIso
+            },
+            { merge: true }
+          );
+        }
+      } catch {}
+
+      if (uid) {
+        try {
+          const userRef = doc(this.firestore, `users/${uid}`);
+          await setDoc(
+            userRef,
+            {
+              joinedFleetId: null,
+              fleetRole: 'owner',
+              assignedHarvester: ''
+            },
+            { merge: true }
+          );
+        } catch {}
+        if (typeof localStorage !== 'undefined') {
+          localStorage.removeItem(`fleet_join_ack_${fleetId}`);
+          localStorage.setItem(`harvester_role_${uid}`, 'owner');
+          localStorage.removeItem(`harvester_assigned_machine_${uid}`);
+        }
+      }
+
+      if (this.currentRole() === 'collaborator') {
+        await this.revertToOwnerState(uid);
+      }
+    } catch (e) {
+      console.error('Error declining collaborator invite:', e);
     }
   }
 
@@ -249,6 +712,10 @@ export class FleetService implements OnDestroy {
     if (this.memberUnsubscribe) {
       this.memberUnsubscribe();
       this.memberUnsubscribe = null;
+    }
+    if (this.ownerFleetUnsubscribe) {
+      this.ownerFleetUnsubscribe();
+      this.ownerFleetUnsubscribe = null;
     }
     if (this.userDocUnsubscribe) {
       this.userDocUnsubscribe();
@@ -258,7 +725,8 @@ export class FleetService implements OnDestroy {
 
   /**
    * Load fleet context for the current user.
-   * Checks if user has joined a fleet or owns one.
+   * Checks if user has accepted a collaboration invite or owns a fleet.
+   * If a pending invite exists, keeps user as owner and opens the Accept/Decline prompt.
    */
   async loadFleetContext(): Promise<void> {
     const user = this.auth.currentUser;
@@ -279,10 +747,13 @@ export class FleetService implements OnDestroy {
         const parsed = JSON.parse(cachedFleetStr);
         this.activeFleet.set(parsed);
         this.currentRole.set(cachedRole || 'owner');
-        if (cachedAssigned) this.assignedHarvester.set(cachedAssigned);
+        if (cachedRole === 'collaborator' && cachedAssigned) {
+          this.assignedHarvester.set(cachedAssigned);
+        } else {
+          this.assignedHarvester.set('');
+        }
       } catch {}
     } else {
-      // Create sensible local initial fleet so UI never sits in a null/broken state
       const currentHarvesters = this.harvesterService.harvesters();
       const fallbackFleet: FleetGroup = {
         id: uid,
@@ -297,6 +768,7 @@ export class FleetService implements OnDestroy {
             name: profile?.name || 'Owner',
             phone: profile?.phone || '',
             role: 'owner',
+            status: 'accepted',
             joinedAt: new Date().toISOString()
           }
         ],
@@ -305,11 +777,12 @@ export class FleetService implements OnDestroy {
       };
       this.activeFleet.set(fallbackFleet);
       this.currentRole.set('owner');
+      this.assignedHarvester.set('');
       localStorage.setItem(`harvester_fleet_${uid}`, JSON.stringify(fallbackFleet));
       localStorage.setItem(`harvester_role_${uid}`, 'owner');
     }
 
-    // 2. Check user's own profile document in Firestore (safely isolated)
+    // 2. Check user's own profile document in Firestore
     let joinedFleetId: string | null = null;
     let userData: any = null;
 
@@ -321,28 +794,26 @@ export class FleetService implements OnDestroy {
         joinedFleetId = userData?.['joinedFleetId'] || null;
       }
     } catch (e: any) {
-      // Handled fallback: security rules or network might restrict users collection query
       console.debug('Firestore user document check fallback:', e?.message || e);
     }
 
     const rawUserPhone = profile?.phone || userData?.['phone'];
-    const cleanUserPhone = this.getCleanUserPhone() || (rawUserPhone ? String(rawUserPhone).replace(/\D/g, '').slice(-10) : '');
+    const cleanUserPhone =
+      this.getCleanUserPhone() || this.normalizePhone(rawUserPhone);
 
-    // Check phone-based fleet association if joinedFleetId is not in user document
+    // Always inspect phone-based fleet mapping to check pending/accepted/declined status
     let phoneFleetData: any = null;
-    if (!joinedFleetId && cleanUserPhone) {
+    if (cleanUserPhone) {
       try {
         const phoneMapRef = doc(this.firestore, `fleet_members_by_phone/${cleanUserPhone}`);
         const phoneMapSnap = await getDoc(phoneMapRef);
         if (phoneMapSnap.exists()) {
           phoneFleetData = phoneMapSnap.data();
-          joinedFleetId = phoneFleetData?.['fleetId'] || null;
         }
       } catch (e: any) {
         console.debug('Firestore phone map lookup fallback:', e?.message || e);
       }
 
-      // Purge any legacy unencrypted phone mappings to eliminate data leaks
       if (typeof localStorage !== 'undefined') {
         try {
           localStorage.removeItem('harvester_phone_fleet_mappings');
@@ -351,54 +822,85 @@ export class FleetService implements OnDestroy {
       }
     }
 
-    // Always start real-time listener so changes from owner sync instantly
-    this.startRealtimeCollaboratorListener();
+    // Start real-time listener on phone mapping
+    this.startRealtimeCollaboratorListener(cleanUserPhone);
 
-    // 3. If joined a fleet as collaborator, load that fleet
+    // Evaluate collaboration status safely
+    if (phoneFleetData?.['fleetId']) {
+      const mappedFleetId = phoneFleetData['fleetId'] as string;
+      const rawStatus = phoneFleetData['status'] as FleetMemberStatus | undefined;
+      const alreadyAcked =
+        typeof localStorage !== 'undefined' &&
+        localStorage.getItem(`fleet_join_ack_${mappedFleetId}`) === 'true';
+      const effectiveStatus: FleetMemberStatus =
+        rawStatus || (alreadyAcked ? 'accepted' : 'pending');
+
+      if (effectiveStatus === 'accepted') {
+        await this.activateCollaboratorFleet(
+          mappedFleetId,
+          phoneFleetData['assignedHarvester'] || '',
+          {
+            ownerName: phoneFleetData['ownerName'],
+            ownerPhone: phoneFleetData['ownerPhone'],
+            businessName: phoneFleetData['businessName']
+          }
+        );
+        return;
+      }
+
+      if (effectiveStatus === 'pending') {
+        // Show invite prompt; do NOT enter collaborator mode until accepted
+        this.newCollaboratorJoinModal.set({
+          fleetId: mappedFleetId,
+          ownerUid: phoneFleetData['ownerUid'] || mappedFleetId,
+          ownerName: phoneFleetData['ownerName'] || 'हार्वेस्टर मालिक',
+          ownerPhone: this.normalizePhone(phoneFleetData['ownerPhone']) || '',
+          businessName: phoneFleetData['businessName'] || 'हार्वेस्टर दल',
+          assignedHarvester: phoneFleetData['assignedHarvester'] || '',
+          status: 'pending',
+          invitedAt: phoneFleetData['invitedAt'] || phoneFleetData['addedAt'] || ''
+        });
+        joinedFleetId = null;
+      }
+
+      if (effectiveStatus === 'declined') {
+        if (joinedFleetId === mappedFleetId) {
+          joinedFleetId = null;
+        }
+      }
+    }
+
+    // Fallback: user doc has joinedFleetId (e.g. if no phone mapping doc exists)
     if (joinedFleetId) {
       try {
         const fleetRef = doc(this.firestore, 'fleet_groups', joinedFleetId);
         const fleetSnap = await getDoc(fleetRef);
-
         if (fleetSnap.exists()) {
-          const fleetData = { id: fleetSnap.id, ...fleetSnap.data() } as FleetGroup;
-          this.activeFleet.set(fleetData);
-          this.currentRole.set('collaborator');
-
-          const userPhone = cleanUserPhone;
-          const myMembership = fleetData.members?.find(m => m.uid === uid || (userPhone && m.phone.endsWith(userPhone)));
-          const machine = myMembership?.assignedHarvester || phoneFleetData?.assignedHarvester || '';
-          this.assignedHarvester.set(machine);
-
-          localStorage.setItem(`harvester_fleet_${uid}`, JSON.stringify(fleetData));
-          localStorage.setItem(`harvester_role_${uid}`, 'collaborator');
-          if (machine) localStorage.setItem(`harvester_assigned_machine_${uid}`, machine);
-
-          if (fleetData.harvesters && fleetData.harvesters.length > 0) {
-            await this.harvesterService.setHarvesters(fleetData.harvesters, machine || fleetData.harvesters[0]);
+          const fleetData = fleetSnap.data() as FleetGroup;
+          const myMembership = (fleetData.members || []).find(
+            (m) =>
+              m.uid === uid ||
+              (cleanUserPhone && this.normalizePhone(m.phone) === cleanUserPhone)
+          );
+          // Only honor if still a member and not pending/declined
+          if (myMembership && myMembership.status !== 'declined' && myMembership.status !== 'pending') {
+            await this.activateCollaboratorFleet(
+              joinedFleetId,
+              myMembership.assignedHarvester || ''
+            );
+            return;
           }
-
-          // Check if collaborator has acknowledged this team join
-          const alreadyAcked = localStorage.getItem(`fleet_join_ack_${joinedFleetId}`) === 'true';
-          if (!alreadyAcked) {
-            this.newCollaboratorJoinModal.set({
-              fleetId: joinedFleetId,
-              ownerName: fleetData.ownerName || phoneFleetData?.ownerName || 'हार्वेस्टर मालिक',
-              businessName: fleetData.businessName || phoneFleetData?.businessName || 'हार्वेस्टर दल',
-              assignedHarvester: machine
-            });
-          }
-
-          return;
         }
       } catch (e: any) {
         console.debug('Firestore collaborator fleet read fallback:', e?.message || e);
       }
     }
 
-    // 4. If not a collaborator, ensure owner status and sync owner's fleet in Firestore
+    // 4. User is Owner
     this.currentRole.set('owner');
+    this.assignedHarvester.set('');
     localStorage.setItem(`harvester_role_${uid}`, 'owner');
+    localStorage.removeItem(`harvester_assigned_machine_${uid}`);
 
     const currentHarvesters = this.harvesterService.harvesters();
 
@@ -408,10 +910,33 @@ export class FleetService implements OnDestroy {
 
       if (myFleetSnap.exists()) {
         const fleetData = { id: myFleetSnap.id, ...myFleetSnap.data() } as FleetGroup;
-        if (currentHarvesters && currentHarvesters.length > 0 && (!fleetData.harvesters || fleetData.harvesters.length === 0)) {
+        const patch: any = {};
+        if (
+          currentHarvesters &&
+          currentHarvesters.length > 0 &&
+          (!fleetData.harvesters || fleetData.harvesters.length === 0)
+        ) {
           fleetData.harvesters = currentHarvesters;
+          patch.harvesters = currentHarvesters;
+        }
+        if (profile?.name && (!fleetData.ownerName || fleetData.ownerName === 'Owner')) {
+          fleetData.ownerName = profile.name;
+          patch.ownerName = profile.name;
+        }
+        if (profile?.phone && !fleetData.ownerPhone) {
+          fleetData.ownerPhone = profile.phone;
+          patch.ownerPhone = profile.phone;
+        }
+        if (
+          profile?.businessName &&
+          (!fleetData.businessName || fleetData.businessName === 'Harvester Fleet')
+        ) {
+          fleetData.businessName = profile.businessName;
+          patch.businessName = profile.businessName;
+        }
+        if (Object.keys(patch).length > 0) {
           try {
-            await setDoc(myFleetRef, { harvesters: currentHarvesters }, { merge: true });
+            await setDoc(myFleetRef, patch, { merge: true });
           } catch {}
         }
         this.activeFleet.set(fleetData);
@@ -430,6 +955,7 @@ export class FleetService implements OnDestroy {
               name: profile?.name || 'Owner',
               phone: profile?.phone || '',
               role: 'owner',
+              status: 'accepted',
               joinedAt: new Date().toISOString()
             }
           ],
@@ -444,194 +970,46 @@ export class FleetService implements OnDestroy {
           await setDoc(myFleetRef, initialFleet, { merge: true });
         } catch {}
       }
+
+      this.startRealtimeOwnerFleetListener(uid);
     } catch (e: any) {
-      // Silently handle Firestore permission/network errors and rely on local state
       console.debug('Firestore owner fleet sync fallback:', e?.message || e);
     }
   }
 
   /**
-   * Create an OTP invite for a collaborator phone number.
-   * Generates a 6-digit PIN and WhatsApp message link.
+   * Send a direct collaboration request (NO OTP).
+   * First verifies that the target phone number already has a registered account on the platform.
+   * Writes a 'pending' invitation so the target user gets an Accept/Decline prompt in the app.
    */
-  async createInvite(targetPhone: string, assignedHarvester?: string): Promise<{ code: string; whatsappUrl: string; smsUrl: string }> {
+  async sendCollaborationRequest(params: {
+    phone: string;
+    name?: string;
+    assignedHarvester?: string;
+  }): Promise<{ success: boolean; member: FleetMember; account: AccountLookupResult }> {
     const user = this.auth.currentUser;
-    const uid = user?.uid || this.userService.userProfile()?.uid || 'owner';
+    const profile = this.userService.userProfile();
+    const uid = user?.uid || profile?.uid;
+    if (!uid) {
+      throw new Error('कृपया पहले लॉगिन करें');
+    }
 
-    const cleanPhone = targetPhone.replace(/\D/g, '').slice(-10);
+    const cleanPhone = this.normalizePhone(params.phone);
     if (cleanPhone.length !== 10 || !/^[6-9]\d{9}$/.test(cleanPhone)) {
       throw new Error('कृपया 10 अंकों का मान्य भारतीय मोबाइल नंबर दर्ज करें');
     }
 
-    const fleet = this.activeFleet();
-    const ownerName = this.userService.userProfile()?.name || fleet?.ownerName || 'Owner';
-    const businessName = this.userService.userProfile()?.businessName || fleet?.businessName || 'Harvester';
-
-    // Generate random 6-digit OTP
-    const code = Math.floor(100000 + Math.random() * 900000).toString();
-    const expiresAt = Date.now() + 24 * 60 * 60 * 1000; // 24 hours
-
-    const inviteDoc: FleetInvite = {
-      code,
-      fleetId: uid,
-      ownerUid: uid,
-      ownerName,
-      businessName,
-      targetPhone: cleanPhone,
-      assignedHarvester: assignedHarvester || '',
-      createdAt: new Date().toISOString(),
-      expiresAt,
-      status: 'pending'
-    };
-
-    // 1. Try to save in Firestore fleet_invites collection
-    try {
-      const inviteRef = doc(this.firestore, `fleet_invites/${code}`);
-      await setDoc(inviteRef, inviteDoc);
-    } catch (firestoreErr: any) {
-      console.debug('Firestore invite write fallback:', firestoreErr?.message || firestoreErr);
+    const myPhone = this.getCleanUserPhone();
+    if (myPhone && myPhone === cleanPhone) {
+      throw new Error('आप अपना खुद का नंबर टीम में सहयोगी के रूप में नहीं जोड़ सकते');
     }
 
-    // Pre-fill WhatsApp and SMS invite text
-    const message = `🚜 *${businessName}* में आपका स्वागत है!\n\n` +
-      `नमस्ते! ${ownerName} ने आपको अपने हार्वेस्टर दल (Fleet) से जुड़ने का निमंत्रण भेजा है।\n` +
-      (assignedHarvester ? `आपकी असाइन मशीन: *${assignedHarvester}*\n` : '') +
-      `\n🔐 आपका 6-अंकों का ओटीपी / जॉइनिंग कोड है: *${code}*\n\n` +
-      `कृपया अपने हार्वेस्टर ऐप की सेटिंग्स में जाकर "सहयोगी व टीम" -> "कोड से जुड़ें" में यह कोड डालें।`;
-
-    const whatsappUrl = `https://wa.me/91${cleanPhone}?text=${encodeURIComponent(message)}`;
-    const smsUrl = `sms:+91${cleanPhone}?body=${encodeURIComponent(message)}`;
-
-    return { code, whatsappUrl, smsUrl };
-  }
-
-  /**
-   * Verify an invite code and join the fleet as a Collaborator.
-   */
-  async joinFleetWithCode(code: string): Promise<{ success: boolean; businessName: string; ownerName: string }> {
-    const user = this.auth.currentUser;
-    const uid = user?.uid || this.userService.userProfile()?.uid;
-    if (!uid) throw new Error('कृपया पहले लॉगिन करें');
-
-    const cleanCode = code.trim();
-    if (cleanCode.length !== 6) {
-      throw new Error('कृपया मान्य 6-अंकों का कोड दर्ज करें');
-    }
-
-    let invite: FleetInvite | null = null;
-
-    // 1. Check Firestore fleet_invites
-    try {
-      const inviteRef = doc(this.firestore, `fleet_invites/${cleanCode}`);
-      const inviteSnap = await getDoc(inviteRef);
-      if (inviteSnap.exists()) {
-        invite = inviteSnap.data() as FleetInvite;
-      }
-    } catch (e: any) {
-      console.debug('Firestore read invite fallback:', e?.message || e);
-    }
-
-    if (!invite) {
-      throw new Error('अमान्य या पुराना कोड! कृपया मालिक से नया कोड मांगें।');
-    }
-
-    if (invite.expiresAt < Date.now()) {
-      throw new Error('यह कोड समाप्त (expired) हो चुका है। कृपया नया कोड लें।');
-    }
-
-    let fleetData: FleetGroup | null = null;
-    try {
-      const fleetRef = doc(this.firestore, `fleet_groups/${invite.fleetId}`);
-      const fleetSnap = await getDoc(fleetRef);
-      if (fleetSnap.exists()) {
-        fleetData = fleetSnap.data() as FleetGroup;
-      }
-    } catch (e: any) {
-      console.debug('Firestore read fleet fallback:', e?.message || e);
-    }
-
-    if (!fleetData) {
-      fleetData = {
-        id: invite.fleetId,
-        ownerUid: invite.ownerUid,
-        ownerName: invite.ownerName,
-        ownerPhone: '',
-        businessName: invite.businessName,
-        harvesters: invite.assignedHarvester ? [invite.assignedHarvester] : ['Harvester 1'],
-        members: [],
-        createdAt: new Date().toISOString(),
-        updatedAt: new Date().toISOString()
-      };
-    }
-
-    const profile = this.userService.userProfile();
-    const newMember: FleetMember = {
-      uid,
-      name: profile?.name || 'Collaborator',
-      phone: profile?.phone || invite.targetPhone,
-      role: 'collaborator',
-      assignedHarvester: invite.assignedHarvester || '',
-      joinedAt: new Date().toISOString()
-    };
-
-    const updatedMembers = (fleetData.members || []).filter(m => m.uid !== uid);
-    updatedMembers.push(newMember);
-    fleetData.members = updatedMembers;
-
-    // Update Firestore if permitted
-    try {
-      const fleetRef = doc(this.firestore, `fleet_groups/${invite.fleetId}`);
-      await setDoc(fleetRef, {
-        members: updatedMembers,
-        updatedAt: new Date().toISOString()
-      }, { merge: true });
-    } catch {}
-
-    try {
-      const userRef = doc(this.firestore, `users/${uid}`);
-      await setDoc(userRef, { joinedFleetId: invite.fleetId }, { merge: true });
-    } catch {}
-
-    try {
-      const inviteRef = doc(this.firestore, `fleet_invites/${cleanCode}`);
-      await updateDoc(inviteRef, { status: 'accepted' });
-    } catch {}
-
-    // Update local state
-    localStorage.setItem(`harvester_fleet_${uid}`, JSON.stringify(fleetData));
-    localStorage.setItem(`harvester_role_${uid}`, 'collaborator');
-    if (invite.assignedHarvester) {
-      localStorage.setItem(`harvester_assigned_machine_${uid}`, invite.assignedHarvester);
-      this.assignedHarvester.set(invite.assignedHarvester);
-    }
-    this.currentRole.set('collaborator');
-    this.activeFleet.set(fleetData);
-
-    if (fleetData.harvesters && fleetData.harvesters.length > 0) {
-      await this.harvesterService.setHarvesters(fleetData.harvesters, invite.assignedHarvester || fleetData.harvesters[0]);
-    }
-
-    return {
-      success: true,
-      businessName: invite.businessName,
-      ownerName: invite.ownerName
-    };
-  }
-
-  /**
-   * Directly add a collaborator to the fleet after WhatsApp OTP verification by the owner.
-   */
-  async addCollaboratorDirectly(params: {
-    phone: string;
-    name?: string;
-    assignedHarvester?: string;
-  }): Promise<{ success: boolean; member: FleetMember }> {
-    const user = this.auth.currentUser;
-    const uid = user?.uid || this.userService.userProfile()?.uid || 'owner';
-    const cleanPhone = params.phone.replace(/\D/g, '').slice(-10);
-
-    if (cleanPhone.length !== 10 || !/^[6-9]\d{9}$/.test(cleanPhone)) {
-      throw new Error('कृपया 10 अंकों का मान्य मोबाइल नंबर दर्ज करें');
+    // 1. Verify platform account exists first
+    const account = await this.checkRegisteredAccountByPhone(cleanPhone);
+    if (!account.exists) {
+      throw new Error(
+        `इस नंबर (+91 ${cleanPhone}) पर प्लेटफॉर्म का कोई अकाउंट नहीं बना है। कृपया पहले उनसे ऐप में अकाउंट बनाने को कहें।`
+      );
     }
 
     const fleet = this.activeFleet();
@@ -639,84 +1017,94 @@ export class FleetService implements OnDestroy {
       throw new Error('मुख्य दल डेटा उपलब्ध नहीं है');
     }
 
-    const memberName = params.name?.trim() || `ऑपरेटर (${cleanPhone.slice(-4)})`;
+    const existingActive = (fleet.members || []).find(
+      (m) =>
+        m.role === 'collaborator' &&
+        this.normalizePhone(m.phone) === cleanPhone &&
+        m.status === 'accepted'
+    );
+    if (existingActive) {
+      throw new Error('यह सदस्य पहले से ही आपकी टीम में सक्रिय सहयोगी के रूप में जुड़ा है');
+    }
+
+    const nowIso = new Date().toISOString();
+    const memberName =
+      params.name?.trim() || account.name?.trim() || `ऑपरेटर (${cleanPhone.slice(-4)})`;
+    const memberUid = account.uid || `phone_${cleanPhone}`;
+    const ownerName = profile?.name || fleet.ownerName || 'हार्वेस्टर मालिक';
+    const ownerPhone = myPhone || this.normalizePhone(fleet.ownerPhone);
+    const businessName = profile?.businessName || fleet.businessName || 'हार्वेस्टर दल';
+
     const newMember: FleetMember = {
-      uid: `collab_${cleanPhone}`,
+      uid: memberUid,
       name: memberName,
       phone: cleanPhone,
       role: 'collaborator',
       assignedHarvester: params.assignedHarvester || '',
-      joinedAt: new Date().toISOString()
+      status: 'pending',
+      invitedAt: nowIso,
+      joinedAt: nowIso
     };
 
-    // Filter out if already in list
     const currentMembers = fleet.members || [];
-    const updatedMembers = currentMembers.filter(m => m.phone !== cleanPhone);
+    const updatedMembers = currentMembers.filter(
+      (m) => this.normalizePhone(m.phone) !== cleanPhone && m.uid !== memberUid
+    );
     updatedMembers.push(newMember);
-    fleet.members = updatedMembers;
-    fleet.updatedAt = new Date().toISOString();
 
-    // 1. Update owner's fleet in Firestore
-    try {
-      const fleetRef = doc(this.firestore, `fleet_groups/${uid}`);
-      await setDoc(fleetRef, {
-        members: updatedMembers,
-        updatedAt: fleet.updatedAt
-      }, { merge: true });
-    } catch (e: any) {
-      console.debug('Firestore fleet member write fallback:', e?.message || e);
-    }
+    const updatedFleet: FleetGroup = {
+      ...fleet,
+      ownerName,
+      ownerPhone,
+      businessName,
+      members: updatedMembers,
+      updatedAt: nowIso
+    };
 
-    // 2. Write to fleet_members_by_phone index
-    try {
-      const phoneMapRef = doc(this.firestore, `fleet_members_by_phone/${cleanPhone}`);
-      await setDoc(phoneMapRef, {
-        fleetId: uid,
+    // 2. Update owner's fleet_groups document
+    const fleetRef = doc(this.firestore, `fleet_groups/${uid}`);
+    await setDoc(
+      fleetRef,
+      {
         ownerUid: uid,
-        ownerName: fleet.ownerName,
-        businessName: fleet.businessName,
-        phone: cleanPhone,
-        name: memberName,
-        assignedHarvester: params.assignedHarvester || '',
-        addedAt: new Date().toISOString()
-      }, { merge: true });
-    } catch (e: any) {
-      console.debug('Firestore phone map write fallback:', e?.message || e);
-    }
+        ownerName,
+        ownerPhone,
+        businessName,
+        harvesters: updatedFleet.harvesters,
+        members: updatedMembers,
+        updatedAt: nowIso
+      },
+      { merge: true }
+    );
 
-    // 3. If collaborator already has an account, update joinedFleetId directly
-    try {
-      const usersRef = collection(this.firestore, 'users');
-      const qUsers = query(usersRef, where('phone', '==', cleanPhone));
-      const snapUsers = await getDocs(qUsers);
-      for (const d of snapUsers.docs) {
-        await setDoc(d.ref, {
-          joinedFleetId: uid,
-          fleetRole: 'collaborator',
-          assignedHarvester: params.assignedHarvester || ''
-        }, { merge: true });
-      }
+    // 3. Write/overwrite pending invite on fleet_members_by_phone/{cleanPhone}
+    // (Explicit set without merge ensures declined/old records cleanly reset to 'pending')
+    const phoneMapRef = doc(this.firestore, `fleet_members_by_phone/${cleanPhone}`);
+    await setDoc(phoneMapRef, {
+      fleetId: uid,
+      ownerUid: uid,
+      ownerName,
+      ownerPhone,
+      businessName,
+      phone: cleanPhone,
+      memberUid,
+      name: memberName,
+      assignedHarvester: params.assignedHarvester || '',
+      status: 'pending',
+      invitedAt: nowIso,
+      updatedAt: nowIso
+    });
 
-      // Also ensure direct phone-based user doc
-      const directPhoneUserRef = doc(this.firestore, `users/phone_${cleanPhone}`);
-      await setDoc(directPhoneUserRef, {
-        joinedFleetId: uid,
-        fleetRole: 'collaborator',
-        assignedHarvester: params.assignedHarvester || ''
-      }, { merge: true });
-    } catch {}
+    this.activeFleet.set(updatedFleet);
+    localStorage.setItem(`harvester_fleet_${uid}`, JSON.stringify(updatedFleet));
 
-    // 4. In-memory and active fleet update
-    this.activeFleet.set({ ...fleet });
-    localStorage.setItem(`harvester_fleet_${uid}`, JSON.stringify(fleet));
-
-    return { success: true, member: newMember };
+    return { success: true, member: newMember, account };
   }
 
   /**
-   * Owner revokes access / removes a member from the fleet
+   * Owner revokes access / removes a member or cancels a pending invite
    */
-  async removeMember(memberUid: string): Promise<void> {
+  async removeMember(memberUidOrPhone: string): Promise<void> {
     const user = this.auth.currentUser;
     if (!user || this.currentRole() !== 'owner') {
       throw new Error('केवल मुख्य मालिक ही सदस्य को हटा सकते हैं');
@@ -725,21 +1113,33 @@ export class FleetService implements OnDestroy {
     const fleet = this.activeFleet();
     if (!fleet) return;
 
-    const memberToRemove = (fleet.members || []).find(m => m.uid === memberUid);
-    const memberPhone = memberToRemove?.phone;
-    const cleanPhone = memberPhone ? memberPhone.replace(/\D/g, '').slice(-10) : '';
+    const targetCleanPhone = this.normalizePhone(memberUidOrPhone);
+    const memberToRemove = (fleet.members || []).find(
+      (m) =>
+        m.uid === memberUidOrPhone ||
+        (targetCleanPhone && this.normalizePhone(m.phone) === targetCleanPhone)
+    );
+    const cleanPhone = this.normalizePhone(memberToRemove?.phone) || targetCleanPhone;
 
-    const updatedMembers = (fleet.members || []).filter(m => m.uid !== memberUid);
+    const updatedMembers = (fleet.members || []).filter((m) => {
+      if (m.uid === memberUidOrPhone) return false;
+      if (cleanPhone && this.normalizePhone(m.phone) === cleanPhone) return false;
+      return true;
+    });
 
     const fleetRef = doc(this.firestore, `fleet_groups/${user.uid}`);
     try {
-      await setDoc(fleetRef, {
-        members: updatedMembers,
-        updatedAt: new Date().toISOString()
-      }, { merge: true });
+      await setDoc(
+        fleetRef,
+        {
+          members: updatedMembers,
+          updatedAt: new Date().toISOString()
+        },
+        { merge: true }
+      );
     } catch {}
 
-    // Also clear member's phone mapping in Firestore
+    // Clear member's phone mapping in Firestore
     if (cleanPhone) {
       try {
         const phoneMapRef = doc(this.firestore, `fleet_members_by_phone/${cleanPhone}`);
@@ -747,16 +1147,35 @@ export class FleetService implements OnDestroy {
       } catch {}
     }
 
-    // Also clear member's joinedFleetId in their user document
-    try {
-      const memberUserRef = doc(this.firestore, `users/${memberUid}`);
-      await updateDoc(memberUserRef, { joinedFleetId: null });
-    } catch {}
+    // Clear member's joinedFleetId on user documents if present
+    const candidateUserIds = new Set<string>();
+    if (memberToRemove?.uid && !memberToRemove.uid.startsWith('collab_')) {
+      candidateUserIds.add(memberToRemove.uid);
+    }
+    if (cleanPhone) {
+      candidateUserIds.add(`phone_${cleanPhone}`);
+    }
+    for (const targetUid of candidateUserIds) {
+      try {
+        const memberUserRef = doc(this.firestore, `users/${targetUid}`);
+        const snap = await getDoc(memberUserRef);
+        if (snap.exists()) {
+          await updateDoc(memberUserRef, {
+            joinedFleetId: null,
+            fleetRole: 'owner',
+            assignedHarvester: ''
+          });
+        }
+      } catch {}
+    }
 
-    // Update local state
-    fleet.members = updatedMembers;
-    this.activeFleet.set({ ...fleet });
-    localStorage.setItem(`harvester_fleet_${user.uid}`, JSON.stringify(fleet));
+    const nextFleet: FleetGroup = {
+      ...fleet,
+      members: updatedMembers,
+      updatedAt: new Date().toISOString()
+    };
+    this.activeFleet.set(nextFleet);
+    localStorage.setItem(`harvester_fleet_${user.uid}`, JSON.stringify(nextFleet));
   }
 
   /**
@@ -766,18 +1185,43 @@ export class FleetService implements OnDestroy {
     const user = this.auth.currentUser;
     if (!user) return;
 
+    const cleanPhone = this.getCleanUserPhone();
     const fleet = this.activeFleet();
+
     if (fleet) {
       try {
         const fleetRef = doc(this.firestore, `fleet_groups/${fleet.id}`);
-        const updatedMembers = (fleet.members || []).filter(m => m.uid !== user.uid);
-        await updateDoc(fleetRef, { members: updatedMembers });
+        const updatedMembers = (fleet.members || []).filter((m) => {
+          if (m.uid === user.uid) return false;
+          if (cleanPhone && this.normalizePhone(m.phone) === cleanPhone) return false;
+          return true;
+        });
+        await updateDoc(fleetRef, {
+          members: updatedMembers,
+          updatedAt: new Date().toISOString()
+        });
       } catch {}
     }
 
-    const userRef = doc(this.firestore, `users/${user.uid}`);
-    await updateDoc(userRef, { joinedFleetId: null });
+    if (cleanPhone) {
+      try {
+        const phoneMapRef = doc(this.firestore, `fleet_members_by_phone/${cleanPhone}`);
+        await deleteDoc(phoneMapRef);
+      } catch {}
+    }
 
+    try {
+      const userRef = doc(this.firestore, `users/${user.uid}`);
+      await updateDoc(userRef, {
+        joinedFleetId: null,
+        fleetRole: 'owner',
+        assignedHarvester: ''
+      });
+    } catch {}
+
+    if (fleet?.id) {
+      localStorage.removeItem(`fleet_join_ack_${fleet.id}`);
+    }
     localStorage.removeItem(`harvester_fleet_${user.uid}`);
     localStorage.removeItem(`harvester_role_${user.uid}`);
     localStorage.removeItem(`harvester_assigned_machine_${user.uid}`);
@@ -797,10 +1241,14 @@ export class FleetService implements OnDestroy {
     if (!user || this.currentRole() !== 'owner') return;
 
     const fleetRef = doc(this.firestore, `fleet_groups/${user.uid}`);
-    await setDoc(fleetRef, {
-      harvesters,
-      updatedAt: new Date().toISOString()
-    }, { merge: true });
+    await setDoc(
+      fleetRef,
+      {
+        harvesters,
+        updatedAt: new Date().toISOString()
+      },
+      { merge: true }
+    );
 
     const fleet = this.activeFleet();
     if (fleet) {
@@ -818,10 +1266,14 @@ export class FleetService implements OnDestroy {
     if (!user || this.currentRole() !== 'owner') return;
 
     const fleetRef = doc(this.firestore, `fleet_groups/${user.uid}`);
-    await setDoc(fleetRef, {
-      businessName,
-      updatedAt: new Date().toISOString()
-    }, { merge: true });
+    await setDoc(
+      fleetRef,
+      {
+        businessName,
+        updatedAt: new Date().toISOString()
+      },
+      { merge: true }
+    );
 
     const fleet = this.activeFleet();
     if (fleet) {
@@ -832,29 +1284,34 @@ export class FleetService implements OnDestroy {
   }
 
   /**
-   * Check if current user has permission to edit the specified record.
-   * - Owners can edit any record in their fleet or account.
-   * - Collaborators can ONLY edit records that they personally created.
+   * Determine if the specified record or reminder was created by the currently logged-in user.
    */
-  canEditRecord(record: Record | null | undefined): boolean {
-    if (!record) return false;
-    if (this.isOwner()) return true;
+  isCreatedByCurrentUser(
+    item:
+      | {
+          uid?: string;
+          userPhone?: string;
+          createdBy?: { uid?: string; phone?: string };
+        }
+      | null
+      | undefined
+  ): boolean {
+    if (!item) return false;
 
-    const currentUid = this.auth.currentUser?.uid;
-    if (!currentUid) return false;
+    const currentUid = this.auth.currentUser?.uid || this.userService.userProfile()?.uid;
+    const cleanUserPhone = this.getCleanUserPhone();
+    const creatorUid = item.createdBy?.uid || item.uid;
 
-    // Check if record was created by this user
-    const creatorUid = record.createdBy?.uid || (record as any).uid;
-    if (creatorUid && creatorUid === currentUid) {
+    if (currentUid && creatorUid && creatorUid === currentUid) {
       return true;
     }
 
-    // Secondary fallback: check createdBy.phone if available
-    const userPhone = this.userService.userProfile()?.phone;
-    if (userPhone && record.createdBy?.phone) {
-      const clean1 = userPhone.replace(/\D/g, '').slice(-10);
-      const clean2 = record.createdBy.phone.replace(/\D/g, '').slice(-10);
-      if (clean1 && clean1 === clean2) {
+    if (cleanUserPhone) {
+      if (creatorUid === `phone_${cleanUserPhone}`) {
+        return true;
+      }
+      const itemPhone = this.normalizePhone(item.createdBy?.phone || item.userPhone);
+      if (itemPhone && itemPhone === cleanUserPhone) {
         return true;
       }
     }
@@ -863,9 +1320,83 @@ export class FleetService implements OnDestroy {
   }
 
   /**
+   * Check if current user has permission to edit the specified record.
+   * - Owners can edit any record in their fleet or account.
+   * - Collaborators can ONLY edit records that they personally created.
+   */
+  canEditRecord(record: HarvestCuttingRecord | null | undefined): boolean {
+    if (!record) return false;
+    if (this.isOwner()) return true;
+    return this.isCreatedByCurrentUser(record);
+  }
+
+  /**
    * Check if current user has permission to delete or mark paid the specified record.
    */
-  canDeleteRecord(record: Record | null | undefined): boolean {
+  canDeleteRecord(record: HarvestCuttingRecord | null | undefined): boolean {
     return this.canEditRecord(record);
+  }
+
+  /**
+   * Check if current user has permission to edit / convert / delete the specified reminder.
+   * - Owners can edit/manage all team reminders.
+   * - Collaborators can ONLY edit/manage reminders they personally created.
+   */
+  canEditReminder(reminder: Reminder | null | undefined): boolean {
+    if (!reminder) return false;
+    if (this.isOwner()) return true;
+    return this.isCreatedByCurrentUser(reminder);
+  }
+
+  canDeleteReminder(reminder: Reminder | null | undefined): boolean {
+    return this.canEditReminder(reminder);
+  }
+
+  /**
+   * Filter helper for Team Scope Filter ('all' | 'mine' | 'uid:...' | 'phone:...')
+   */
+  matchesTeamScopeFilter(
+    item:
+      | {
+          uid?: string;
+          userPhone?: string;
+          createdBy?: { uid?: string; phone?: string };
+        }
+      | null
+      | undefined,
+    teamFilter: string
+  ): boolean {
+    if (!teamFilter || teamFilter === 'all') return true;
+    if (!item) return false;
+
+    if (teamFilter === 'mine') {
+      return this.isCreatedByCurrentUser(item);
+    }
+
+    const creatorUid = item.createdBy?.uid || item.uid || '';
+    const itemPhone = this.normalizePhone(item.createdBy?.phone || item.userPhone);
+
+    if (teamFilter.startsWith('uid:')) {
+      const targetUid = teamFilter.slice(4);
+      if (creatorUid && creatorUid === targetUid) return true;
+      if (targetUid.startsWith('phone_') && itemPhone === this.normalizePhone(targetUid.slice(6))) {
+        return true;
+      }
+      // Match member's phone in activeFleet if item only stored phone
+      const member = (this.activeFleet()?.members || []).find((m) => m.uid === targetUid);
+      const memberPhone = this.normalizePhone(member?.phone);
+      if (memberPhone && itemPhone && memberPhone === itemPhone) return true;
+      return false;
+    }
+
+    if (teamFilter.startsWith('phone:')) {
+      const targetPhone = this.normalizePhone(teamFilter.slice(6));
+      if (!targetPhone) return false;
+      if (itemPhone && itemPhone === targetPhone) return true;
+      if (creatorUid === `phone_${targetPhone}`) return true;
+      return false;
+    }
+
+    return true;
   }
 }

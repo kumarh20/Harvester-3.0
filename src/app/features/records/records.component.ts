@@ -1,17 +1,10 @@
 import { Component, OnInit, OnDestroy, signal, computed, effect, ViewEncapsulation } from '@angular/core';
-import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
-import { Router, ActivatedRoute, RouterModule } from '@angular/router';
-import { MatCardModule } from '@angular/material/card';
-import { MatFormFieldModule } from '@angular/material/form-field';
-import { MatInputModule } from '@angular/material/input';
+import { Router, ActivatedRoute } from '@angular/router';
 import { MatIconModule } from '@angular/material/icon';
-import { MatButtonModule } from '@angular/material/button';
-import { MatListModule } from '@angular/material/list';
-import { MatExpansionModule } from '@angular/material/expansion';
 import { MatMenuModule } from '@angular/material/menu';
-import { MatDialog } from '@angular/material/dialog';
-import { RecordsService, Record, HarvestRecord } from '../../core/services/records.service';
+import { MatDialog, MatDialogModule } from '@angular/material/dialog';
+import { RecordsService, Record } from '../../core/services/records.service';
 import { RemindersService, Reminder } from '../../core/services/reminders.service';
 import { HarvesterService } from '../../core/services/harvester.service';
 import { SeasonService } from '../../core/services/season.service';
@@ -20,7 +13,7 @@ import { ToastService } from '../../shared/services/toast.service';
 import { DialogService } from '../../shared/services/dialog.service';
 import { TranslationService } from '../../shared/services/translation.service';
 import { LanguageService } from '../../shared/services/language.service';
-import { UiPreferencesService, DefaultRecordFilterSetting } from '../../core/services/ui-preferences.service';
+import { UiPreferencesService } from '../../core/services/ui-preferences.service';
 import { RecordSkeletonComponent } from '../../shared/components/skeleton/record-skeleton/record-skeleton.component';
 import { FilterDrawerComponent } from '../../shared/components/filter-drawer/filter-drawer.component';
 import { DateTimePickerDialogComponent, DateTimePickerResult } from '../../shared/components/date-time-picker-dialog/date-time-picker-dialog.component';
@@ -29,28 +22,19 @@ import html2canvas from 'html2canvas';
 import { UserService } from '../../services/user/user-service';
 import { AppNavigationService } from '../../core/services/app-navigation.service';
 import { FleetService } from '../../core/services/fleet.service';
-import { parseDate, formatDateDisplay, formatDateForInput, formatDateToDDMMYYYY, normalizeDateToKey } from '../../core/utils/date.utils';
-import { formatIndianCurrency, formatIndianNumber } from '../../core/utils/number.utils';
-import { cleanPhoneNumber, openWhatsAppChat } from '../../core/utils/string.utils';
+import { parseDate, formatDateDisplay, formatDateForInput, normalizeDateToKey } from '../../core/utils/date.utils';
+import { openWhatsAppChat } from '../../core/utils/string.utils';
 import { RecordDateFilterOption, RecordPaymentFilterOption, GroupedRecords } from './records.interface';
-import { RECORDS_CONSTANTS } from './records.constants';
 
 @Component({
   selector: 'app-records',
   standalone: true,
   encapsulation: ViewEncapsulation.None,
   imports: [
-    CommonModule,
     FormsModule,
-    MatCardModule,
-    MatFormFieldModule,
-    MatInputModule,
     MatIconModule,
-    MatButtonModule,
-    MatListModule,
-    MatExpansionModule,
     MatMenuModule,
-    RouterModule,
+    MatDialogModule,
     RecordSkeletonComponent,
     FilterDrawerComponent
   ],
@@ -95,6 +79,15 @@ export class RecordsComponent implements OnInit, OnDestroy {
   customStartDate = signal<string>('');
   customEndDate = signal<string>('');
 
+  // Team Scope Filtering State ('all' | 'mine' | 'uid:...' | 'phone:...')
+  selectedTeamFilter = signal<string>('all');
+
+  // Team-scoped base records (shared across filters, counts & Kisan detail view)
+  teamScopedRecords = computed(() => {
+    const scope = this.selectedTeamFilter();
+    return this.recordsService.records().filter(r => this.fleetService.matchesTeamScopeFilter(r, scope));
+  });
+
   // Season Filtering State (default 'all')
   selectedSeasonFilter = signal<string>('all');
   private userManuallySelectedSeason = false;
@@ -106,7 +99,7 @@ export class RecordsComponent implements OnInit, OnDestroy {
   // Available Harvesters list for filter options (Data-driven: records first + settings)
   availableHarvesters = computed(() => {
     const list = this.harvesterService.harvesters();
-    const allRecords = this.recordsService.records();
+    const allRecords = this.teamScopedRecords();
     const fromRecords = allRecords.map(r => (r.harvester || '').trim()).filter(Boolean);
     const set = new Set([...fromRecords, ...list]);
     if (set.size === 0) {
@@ -118,7 +111,7 @@ export class RecordsComponent implements OnInit, OnDestroy {
   // Available Seasons list for filter options (Data-driven: settings + any season used in actual records)
   availableSeasons = computed(() => {
     const list = this.seasonService.seasons();
-    const allRecords = this.recordsService.records();
+    const allRecords = this.teamScopedRecords();
     const seasonsMap = new Map<string, Season>();
 
     // 1. Add seasons from settings
@@ -151,6 +144,7 @@ export class RecordsComponent implements OnInit, OnDestroy {
   // Active filter count for badge indicator
   activeFilterCount = computed(() => {
     let count = 0;
+    if (this.selectedTeamFilter() !== 'all') count++;
     if (this.selectedDateFilter() !== 'all') count++;
     if (this.selectedSeasonFilter() !== 'all') count++;
     if (this.selectedHarvesterRecordFilter() !== 'all') count++;
@@ -504,6 +498,7 @@ export class RecordsComponent implements OnInit, OnDestroy {
     this.selectedHarvesterRecordFilter.set('all');
     this.selectedPaymentFilter.set('all');
     this.selectedPaymentDateFilter.set('all');
+    this.selectedTeamFilter.set('all');
     this.customPaymentDateMode.set('single');
     this.customPaymentSingleDate.set(this.formatDateForInput(new Date()));
     this.customPaymentStartDate.set('');
@@ -595,7 +590,7 @@ export class RecordsComponent implements OnInit, OnDestroy {
   }
 
   getPaymentRecordCount(filter: RecordPaymentFilterOption): number {
-    const records = this.selectedFarmer() ? this.selectedFarmerRecords() : this.recordsService.records();
+    const records = this.selectedFarmer() ? this.selectedFarmerRecords() : this.teamScopedRecords();
     if (filter === 'all') return records.length;
     if (filter === 'completed') {
       return records.filter(r => r.markedAsPaid || (Number(r.pendingAmount) || 0) <= 0).length;
@@ -604,6 +599,23 @@ export class RecordsComponent implements OnInit, OnDestroy {
       return records.filter(r => !r.markedAsPaid && (Number(r.pendingAmount) || 0) > 0).length;
     }
     return records.length;
+  }
+
+  selectTeamOption(option: string): void {
+    this.selectedTeamFilter.set(option || 'all');
+  }
+
+  getSelectedTeamFilterLabel(): string {
+    const isHi = this.translationService.getCurrentLanguage() === 'hi';
+    const val = this.selectedTeamFilter();
+    if (!val || val === 'all') {
+      return isHi ? 'सबके डेटा (टीम)' : 'All Team Data';
+    }
+    if (val === 'mine') {
+      return isHi ? 'सिर्फ मेरा डेटा' : 'My Data Only';
+    }
+    const member = this.fleetService.teamFilterMembers().find(m => m.id === val);
+    return member ? member.label : (isHi ? 'टीम सदस्य' : 'Team Member');
   }
 
   selectHarvesterRecordOption(harvester: string): void {
@@ -621,13 +633,13 @@ export class RecordsComponent implements OnInit, OnDestroy {
   }
 
   getHarvesterRecordCount(harvester: string): number {
-    const recs = this.recordsService.records();
+    const recs = this.teamScopedRecords();
     if (harvester === 'all') return recs.length;
     return recs.filter(r => (r.harvester || 'Harvester 1').trim().toLowerCase() === harvester.trim().toLowerCase()).length;
   }
 
   getSeasonRecordCount(seasonId?: string): number {
-    const all = this.recordsService.records();
+    const all = this.teamScopedRecords();
     if (!seasonId || seasonId === 'all') {
       return all.length;
     }
@@ -699,7 +711,7 @@ export class RecordsComponent implements OnInit, OnDestroy {
 
   // Count of records for today (for chip badge)
   todayRecordsCount = computed(() => {
-    const allRecords = this.recordsService.records();
+    const allRecords = this.teamScopedRecords();
     const now = new Date();
     const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
     return allRecords.filter(r => {
@@ -710,7 +722,7 @@ export class RecordsComponent implements OnInit, OnDestroy {
 
   // Count of promised settlement records due today
   dueTodaySettlementCount = computed(() => {
-    const allRecords = this.recordsService.records();
+    const allRecords = this.teamScopedRecords();
     const today = new Date();
     const todayKey = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}`;
     return allRecords.filter(r => {
@@ -720,12 +732,12 @@ export class RecordsComponent implements OnInit, OnDestroy {
   });
 
   // Total count of all records ever
-  totalAllRecordsCount = computed(() => this.recordsService.records().length);
+  totalAllRecordsCount = computed(() => this.teamScopedRecords().length);
 
   // Computed records filtered by date selection
   recordsByDate = computed(() => {
     const filter = this.selectedDateFilter();
-    const allRecords = this.recordsService.records();
+    const allRecords = this.teamScopedRecords();
 
     if (filter === 'all') {
       return allRecords;
@@ -889,6 +901,15 @@ export class RecordsComponent implements OnInit, OnDestroy {
   async markRecordAsPaid(id: string): Promise<void> {
     const record = this.recordsService.getAllRecords().find(r => r.id === id);
     if (!record) return;
+
+    if (!this.fleetService.canDeleteRecord(record)) {
+      const isHi = this.translationService.getCurrentLanguage() === 'hi';
+      this.toastService.show(
+        isHi ? 'आप केवल अपने द्वारा दर्ज किए गए रिकॉर्ड पर ही भुगतान अपडेट कर सकते हैं।' : 'You can only update payment status for records you created.',
+        'error'
+      );
+      return;
+    }
 
     this.dialogService.confirm(
       this.translationService.get('messages.markAsPaidMessage'),
@@ -1418,7 +1439,7 @@ export class RecordsComponent implements OnInit, OnDestroy {
    */
   getFarmerCuttingCount(record: Record): number {
     const phone = this.cleanPhone(record.contactNumber);
-    const all = this.recordsService.records();
+    const all = this.teamScopedRecords();
     if (phone) {
       return all.filter(r => this.cleanPhone(r.contactNumber) === phone).length;
     }
@@ -1431,7 +1452,7 @@ export class RecordsComponent implements OnInit, OnDestroy {
   selectedFarmerRecords = computed(() => {
     const farmer = this.selectedFarmer();
     if (!farmer) return [];
-    const all = this.recordsService.records();
+    const all = this.teamScopedRecords();
     const farmerPhone = this.cleanPhone(farmer.phone);
     const seasonFilter = this.selectedSeasonFilter();
 
@@ -1461,10 +1482,12 @@ export class RecordsComponent implements OnInit, OnDestroy {
     const farmer = this.selectedFarmer();
     if (!farmer) return [];
     const allReminders = this.remindersService.reminders();
+    const scope = this.selectedTeamFilter();
     const farmerPhone = this.cleanPhone(farmer.phone);
 
     return allReminders.filter(r => {
       if (r.status !== 'pending') return false;
+      if (!this.fleetService.matchesTeamScopeFilter(r, scope)) return false;
       if (farmerPhone && r.contactNumber) {
         return this.cleanPhone(r.contactNumber) === farmerPhone;
       }
@@ -1718,6 +1741,14 @@ export class RecordsComponent implements OnInit, OnDestroy {
    * Move reminder to record prompt
    */
   promptMoveReminderToRecord(reminder: Reminder): void {
+    if (!this.fleetService.canEditReminder(reminder)) {
+      const isHi = this.translationService.getCurrentLanguage() === 'hi';
+      this.toastService.show(
+        isHi ? 'आप केवल अपनी बनाई गई बुकिंग को ही रिकॉर्ड में बदल सकते हैं।' : 'You can only convert bookings you created.',
+        'error'
+      );
+      return;
+    }
     this.pendingMoveReminder.set(reminder);
   }
 
@@ -1726,6 +1757,7 @@ export class RecordsComponent implements OnInit, OnDestroy {
   }
 
   moveToRecordWithEdit(reminder: Reminder): void {
+    if (!this.fleetService.canEditReminder(reminder)) return;
     this.closeMovePrompt();
     this.router.navigate(['/add-new'], {
       queryParams: {
@@ -1742,6 +1774,7 @@ export class RecordsComponent implements OnInit, OnDestroy {
   }
 
   async directMoveToRecord(reminder: Reminder): Promise<void> {
+    if (!this.fleetService.canEditReminder(reminder)) return;
     this.closeMovePrompt();
     const isHi = this.translationService.getCurrentLanguage() === 'hi';
 

@@ -310,7 +310,8 @@ export class FirestoreService {
 
     const cleanPhone = this.getCleanPhone();
     const reminderId = reminder.id || ('rem_' + Date.now() + '_' + Math.random().toString(36).substring(2, 8));
-    const fleetId = this.getActiveFleetId();
+    const role = (localStorage.getItem(`harvester_role_${uid}`) as any) || 'owner';
+    const fleetId = this.getActiveFleetId() || (role === 'owner' ? uid : null);
     const userName = this.getUserAuditName();
 
     const reminderPayload = {
@@ -322,7 +323,8 @@ export class FirestoreService {
       createdBy: {
         uid,
         name: userName,
-        ...(cleanPhone ? { phone: cleanPhone } : {})
+        ...(cleanPhone ? { phone: cleanPhone } : {}),
+        role
       },
       ...(cleanPhone ? { userPhone: cleanPhone } : {}),
       createdAt: reminder.createdAt || new Date().toISOString()

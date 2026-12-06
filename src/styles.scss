@@ -1346,6 +1346,22 @@ input[type="date"] {
         }
       }
 
+      &.chip-team-active {
+        background: #EFF6FF;
+        border-color: #93C5FD;
+        color: #1E40AF;
+
+        .chip-icon,
+        .pill-icon {
+          color: #2563EB;
+        }
+
+        .chip-clear {
+          background: rgba(30, 64, 175, 0.12);
+          color: #1E40AF;
+        }
+      }
+
       [data-theme="dark"] & {
         background: #182C1E;
         border-color: rgba(124, 179, 66, 0.25);
@@ -1383,6 +1399,22 @@ input[type="date"] {
           .chip-icon,
           .pill-icon {
             color: #86EFAC;
+          }
+        }
+
+        &.chip-team-active {
+          background: rgba(59, 130, 246, 0.2);
+          border-color: rgba(96, 165, 250, 0.45);
+          color: #93C5FD;
+
+          .chip-icon,
+          .pill-icon {
+            color: #60A5FA;
+          }
+
+          .chip-clear {
+            background: rgba(147, 197, 253, 0.18);
+            color: #DBEAFE;
           }
         }
       }

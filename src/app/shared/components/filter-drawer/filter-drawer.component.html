@@ -27,6 +27,69 @@
   <!-- Drawer Scrollable Body -->
   <div class="drawer-content">
 
+    <!-- 0. Team Scope Filter (टीम डेटा फ़िल्टर) -->
+    @if (showTeamFilter) {
+      <div class="drawer-filter-card" id="card-filter-team">
+        <div class="drawer-card-header">
+          <div class="drawer-card-label-col">
+            <mat-icon class="drawer-card-icon">group</mat-icon>
+            <span class="drawer-card-label">{{ isHi ? 'टीम डेटा फ़िल्टर' : 'Team Data View' }}</span>
+          </div>
+          @if (teamBadgeCount !== null && teamBadgeCount !== undefined) {
+            <span class="drawer-count-badge">{{ teamBadgeCount }}</span>
+          }
+        </div>
+
+        <div class="drawer-select-wrapper">
+          <button type="button"
+                  class="drawer-dropdown-btn"
+                  [class.is-open]="isDrawerTeamOpen()"
+                  (click)="toggleDrawerTeam()"
+                  id="btn-filter-drawer-team">
+            <span class="drawer-btn-value">{{ getSelectedTeamFilterLabel() }}</span>
+            <mat-icon class="drawer-btn-chevron" [class.rotated]="isDrawerTeamOpen()">expand_more</mat-icon>
+          </button>
+
+          @if (isDrawerTeamOpen()) {
+            <div class="drawer-dropdown-menu">
+              <button type="button"
+                      class="drawer-menu-item"
+                      [class.is-selected]="selectedTeamFilter === 'all'"
+                      (click)="selectTeam('all')"
+                      id="filter-team-opt-all">
+                <span>{{ isHi ? 'सबके डेटा (पूरी टीम)' : 'All Team Data' }}</span>
+                @if (selectedTeamFilter === 'all') { <mat-icon class="item-check">check</mat-icon> }
+              </button>
+
+              <button type="button"
+                      class="drawer-menu-item"
+                      [class.is-selected]="selectedTeamFilter === 'mine'"
+                      (click)="selectTeam('mine')"
+                      id="filter-team-opt-mine">
+                <span>{{ isHi ? 'सिर्फ मेरा डेटा' : 'My Data Only' }}</span>
+                @if (selectedTeamFilter === 'mine') { <mat-icon class="item-check">check</mat-icon> }
+              </button>
+
+              @for (member of teamMembers; track member.id) {
+                <button type="button"
+                        class="drawer-menu-item"
+                        [class.is-selected]="selectedTeamFilter === member.id"
+                        (click)="selectTeam(member.id)">
+                  <span>
+                    {{ member.label }}
+                    @if (member.role === 'owner') {
+                      ({{ isHi ? 'मालिक' : 'Owner' }})
+                    }
+                  </span>
+                  @if (selectedTeamFilter === member.id) { <mat-icon class="item-check">check</mat-icon> }
+                </button>
+              }
+            </div>
+          }
+        </div>
+      </div>
+    }
+
     <!-- 1. Date Filter (तारीख) -->
     @if (showDateFilter) {
       <div class="drawer-filter-card" id="card-filter-date">

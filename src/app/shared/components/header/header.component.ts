@@ -1,7 +1,5 @@
 import { Component, output, signal, computed, OnInit, NgZone, ViewChild, ElementRef, inject, ChangeDetectorRef } from '@angular/core';
-import { CommonModule } from '@angular/common';
 import { MatIconModule } from '@angular/material/icon';
-import { MatDialog, MatDialogModule } from '@angular/material/dialog';
 import { Router, NavigationEnd } from '@angular/router';
 import { filter } from 'rxjs/operators';
 import { Auth } from '@angular/fire/auth';
@@ -14,11 +12,10 @@ import { UserService } from '../../../services/user/user-service';
 import { AuthService } from '../../../services/auth/auth-service';
 import { ToastService } from '../../services/toast.service';
 import { NotificationService } from '../../../core/services/notification.service';
-import { ProfileDialogComponent, ProfileDialogData } from '../profile-dialog/profile-dialog.component';
 
 @Component({
   selector: 'app-header',
-  imports: [CommonModule, MatIconModule, MatDialogModule],
+  imports: [MatIconModule],
   templateUrl: './header.component.html',
   styleUrl: './header.component.scss',
   host: {
@@ -40,9 +37,7 @@ export class HeaderComponent implements OnInit {
   private ngZone = inject(NgZone);
   public userService = inject(UserService);
   private toastService = inject(ToastService);
-  private matDialog = inject(MatDialog);
   private router = inject(Router);
-  private elementRef = inject(ElementRef);
   private cdr = inject(ChangeDetectorRef);
 
   // Unread notifications badge
@@ -63,7 +58,7 @@ export class HeaderComponent implements OnInit {
 
   isAuthPage = computed(() => {
     const url = this.currentUrl();
-    return url.includes('/auth') || url.includes('/whatsapp-login');
+    return url.includes('/auth');
   });
 
   showUserActions = computed(() => {
@@ -244,10 +239,6 @@ export class HeaderComponent implements OnInit {
   navigateToProfile(): void {
     this.closeProfileMenu();
     this.router.navigate(['/profile']);
-  }
-
-  openEditProfileDialog(): void {
-    this.navigateToProfile();
   }
 
   navigateToSettings(): void {

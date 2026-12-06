@@ -4,7 +4,7 @@ import { RecordsService, Record } from './records.service';
 import { RemindersService, Reminder } from './reminders.service';
 import { TranslationService } from '../../shared/services/translation.service';
 import { ToastService } from '../../shared/services/toast.service';
-import { AppNotification, NotificationType } from '../models/notification.model';
+import { AppNotification } from '../models/notification.model';
 import { Capacitor } from '@capacitor/core';
 import { LocalNotifications } from '@capacitor/local-notifications';
 
