@@ -1,4 +1,4 @@
-import { Component, signal, computed, ViewEncapsulation, OnInit } from '@angular/core';
+import { Component, signal, computed, effect, ViewEncapsulation, OnInit } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormBuilder, FormGroup, ReactiveFormsModule, Validators } from '@angular/forms';
 import { ActivatedRoute, Router } from '@angular/router';
@@ -103,6 +103,10 @@ export class AddNewComponent implements OnInit {
   isHarvesterLocked = computed(() => this.fleetService.hasAssignedHarvesterLock());
 
   filteredHarvesters = computed(() => {
+    if (this.isHarvesterLocked()) {
+      const assigned = this.fleetService.assignedHarvester().trim();
+      return assigned ? [assigned] : [];
+    }
     const list = this.harvesterService.harvesters();
     const query = this.harvesterSearchQuery().trim().toLowerCase();
     if (!query) return list;
@@ -111,13 +115,13 @@ export class AddNewComponent implements OnInit {
   });
 
   onHarvesterInput(event: Event): void {
-    if (this.isHarvesterLocked()) return;
+    if (this.isHarvesterLocked() || this.fleetService.isCollaborator()) return;
     const target = event.target as HTMLInputElement;
     this.harvesterSearchQuery.set(target.value || '');
   }
 
   onHarvesterFocus(): void {
-    if (this.isHarvesterLocked()) return;
+    if (this.isHarvesterLocked() || this.fleetService.isCollaborator()) return;
     this.harvesterSearchQuery.set('');
   }
 
@@ -155,6 +159,35 @@ export class AddNewComponent implements OnInit {
     public appNavigationService: AppNavigationService
   ) {
     this.initializeForm();
+
+    // Keep assigned shared harvester synced whenever fleet context hydrates
+    effect(() => {
+      const locked = this.isHarvesterLocked();
+      const assigned = this.fleetService.assignedHarvester().trim();
+      const isEdit = this.isEditMode();
+      if (locked && assigned && !isEdit && this.recordForm) {
+        const current = (this.recordForm.get('harvester')?.value || '').toString().trim();
+        if (current !== assigned) {
+          this.recordForm.patchValue({ harvester: assigned }, { emitEvent: false });
+        }
+      }
+    });
+
+    // Keep season selection synced to owner's default season automatically
+    effect(() => {
+      const seasons = this.seasonService.seasons();
+      const defSeason = this.seasonService.defaultSeason();
+      const isEdit = this.isEditMode();
+      if (!isEdit && this.recordForm && seasons.length > 0) {
+        const currentId = (this.recordForm.get('seasonId')?.value || '').toString();
+        const isValidInList = seasons.some(s => s.id === currentId);
+        if (!currentId || !isValidInList) {
+          if (defSeason?.id) {
+            this.recordForm.patchValue({ seasonId: defSeason.id }, { emitEvent: false });
+          }
+        }
+      }
+    });
   }
 
   goBack(): void {
@@ -657,15 +690,21 @@ export class AddNewComponent implements OnInit {
     if (!uid) throw new Error('Not authenticated');
 
     try {
-      // Enforce assigned shared harvester for collaborators when adding new records
-      const harvesterValue = (this.isHarvesterLocked() && !this.isEditMode())
-        ? this.fleetService.assignedHarvester().trim()
-        : (formValue.harvester ? String(formValue.harvester).trim() : '');
-      if (harvesterValue) {
-        // Save new manually typed harvester to settings if not already present, only if owner
-        if (this.fleetService.isOwner()) {
-          this.harvesterService.addHarvester(harvesterValue);
+      // Enforce assigned shared harvester for collaborators when adding new records,
+      // and prevent collaborators from entering arbitrary/unlisted harvesters
+      const rawHarvester = formValue.harvester ? String(formValue.harvester).trim() : '';
+      let harvesterValue = rawHarvester;
+      if (this.isHarvesterLocked() && !this.isEditMode()) {
+        harvesterValue = this.fleetService.assignedHarvester().trim();
+      } else if (this.fleetService.isCollaborator()) {
+        const allowedList = this.harvesterService.harvesters();
+        if (!harvesterValue || (allowedList.length > 0 && !allowedList.includes(harvesterValue))) {
+          harvesterValue = this.harvesterService.getDefaultHarvester();
         }
+      }
+      if (harvesterValue && this.fleetService.isOwner()) {
+        // Save new manually typed harvester to settings if not already present, only if owner
+        this.harvesterService.addHarvester(harvesterValue);
       }
       const formattedRecordDate = this.formatDateToDDMMYYYY(formValue.date);
       const resolvedSeasonId = formValue.seasonId || this.seasonService.getSeasonForDate(formattedRecordDate)?.id || this.seasonService.getDefaultSeason()?.id || '';

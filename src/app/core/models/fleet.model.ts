@@ -1,3 +1,5 @@
+import { Season } from './season.model';
+
 export type UserFleetRole = 'owner' | 'collaborator';
 
 export type FleetMemberStatus = 'pending' | 'accepted' | 'declined';
@@ -21,6 +23,8 @@ export interface FleetGroup {
   ownerPhone: string;
   businessName: string;
   harvesters: string[];
+  seasons?: Season[];
+  defaultSeasonId?: string;
   defaultRatePerAcre?: number;
   members: FleetMember[];
   inviteCode?: string;

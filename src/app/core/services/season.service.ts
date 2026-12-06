@@ -48,6 +48,8 @@ export class SeasonService {
   });
 
   public isLoading = signal<boolean>(false);
+  private collaboratorReadOnlySignal = signal<boolean>(false);
+  private activeFleetOwnerUidSignal = signal<string | null>(null);
 
   constructor(
     private firestore: Firestore,
@@ -61,6 +63,43 @@ export class SeasonService {
         this.loadSeasons();
       }
     });
+  }
+
+  setCollaboratorContext(isCollaborator: boolean, ownerUid?: string | null): void {
+    this.collaboratorReadOnlySignal.set(isCollaborator);
+    this.activeFleetOwnerUidSignal.set(isCollaborator && ownerUid ? ownerUid : null);
+  }
+
+  private isCollaboratorRole(): boolean {
+    if (this.collaboratorReadOnlySignal()) return true;
+    const uid = this.auth.currentUser?.uid;
+    if (uid && typeof localStorage !== 'undefined') {
+      const cachedRole = localStorage.getItem(`harvester_role_${uid}`);
+      if (cachedRole === 'collaborator') return true;
+    }
+    return false;
+  }
+
+  private getCachedFleetOwnerUid(): string | null {
+    if (this.collaboratorReadOnlySignal() && this.activeFleetOwnerUidSignal()) {
+      return this.activeFleetOwnerUidSignal();
+    }
+    const uid = this.auth.currentUser?.uid;
+    if (!uid || typeof localStorage === 'undefined') return null;
+    try {
+      if (localStorage.getItem(`harvester_role_${uid}`) === 'collaborator') {
+        const raw = localStorage.getItem(`harvester_fleet_${uid}`);
+        if (raw) {
+          const parsed = JSON.parse(raw);
+          return parsed?.ownerUid || parsed?.id || null;
+        }
+      }
+    } catch {}
+    return null;
+  }
+
+  private getCacheKey(targetUid?: string | null): string {
+    return targetUid ? `${SEASONS_CACHE_KEY}_${targetUid}` : SEASONS_CACHE_KEY;
   }
 
   private loadCachedSeasons(): void {
@@ -80,49 +119,116 @@ export class SeasonService {
     this.seasonsSignal.set(DEFAULT_INITIAL_SEASONS);
   }
 
-  private saveCache(seasons: Season[]): void {
+  private saveCache(seasons: Season[], targetUid?: string | null): void {
     try {
-      localStorage.setItem(SEASONS_CACHE_KEY, JSON.stringify(seasons));
+      const serialized = JSON.stringify(seasons);
+      localStorage.setItem(SEASONS_CACHE_KEY, serialized);
+      if (targetUid) {
+        localStorage.setItem(this.getCacheKey(targetUid), serialized);
+      }
     } catch {
       // Ignore cache storage error
     }
   }
 
   /**
-   * Load seasons from Firestore.
-   * Checks the user's private document (users/{uid}) which is always authorized,
-   * with fallback to root collection and local storage.
+   * Apply seasons received directly from an active fleet snapshot (collaborator live sync).
    */
-  async loadSeasons(): Promise<Season[]> {
+  applyFleetSeasons(seasons: Season[], defaultSeasonId?: string, ownerUid?: string): void {
+    if (!Array.isArray(seasons) || seasons.length === 0) return;
+
+    const normalized = seasons
+      .filter((s) => s && s.id)
+      .map((s) => ({
+        ...s,
+        isDefault: defaultSeasonId ? s.id === defaultSeasonId : Boolean(s.isDefault)
+      }));
+
+    if (normalized.length === 0) return;
+
+    normalized.sort((a, b) => {
+      const yearDiff = (b.year || 0) - (a.year || 0);
+      if (yearDiff !== 0) return yearDiff;
+      return (b.startMonth || 0) - (a.startMonth || 0);
+    });
+
+    if (!normalized.some((s) => s.isDefault)) {
+      normalized[0] = { ...normalized[0], isDefault: true };
+    }
+
+    this.seasonsSignal.set(normalized);
+    this.saveCache(normalized, ownerUid);
+  }
+
+  /**
+   * Load seasons from Firestore.
+   * For collaborators, automatically inherits and applies the inviting owner's seasons & default season.
+   * For owners, reads users/{uid} with fallback to root 'seasons' collection.
+   */
+  async loadSeasons(ownerUidOverride?: string): Promise<Season[]> {
     const uid = this.auth.currentUser?.uid;
     const seasonsMap = new Map<string, Season>();
 
-    // Seed with local cache first
-    try {
-      const cached = localStorage.getItem(SEASONS_CACHE_KEY);
-      if (cached) {
-        const parsed = JSON.parse(cached);
-        if (Array.isArray(parsed)) {
-          parsed.forEach((s: Season) => {
-            if (s && s.id) seasonsMap.set(s.id, s);
-          });
-        }
-      }
-    } catch {}
-
     this.isLoading.set(true);
     try {
-      if (uid) {
-        // 1. Primary Source: users/{uid} document
+      let targetOwnerUid: string | null = ownerUidOverride || null;
+      let isCollaborator = Boolean(ownerUidOverride && uid && ownerUidOverride !== uid);
+
+      // Check cached collaborator state or user's own profile doc to detect joinedFleetId
+      if (!targetOwnerUid && uid) {
+        const cachedOwner = this.getCachedFleetOwnerUid();
+        if (cachedOwner && cachedOwner !== uid) {
+          targetOwnerUid = cachedOwner;
+          isCollaborator = true;
+        }
+      }
+
+      if (uid && !ownerUidOverride) {
         try {
-          const userRef = doc(this.firestore, 'users', uid);
+          const selfRef = doc(this.firestore, 'users', uid);
+          const selfSnap = await getDoc(selfRef);
+          if (selfSnap.exists()) {
+            const selfData = selfSnap.data();
+            if (selfData?.['fleetRole'] === 'collaborator' && selfData?.['joinedFleetId']) {
+              targetOwnerUid = selfData['joinedFleetId'] as string;
+              isCollaborator = targetOwnerUid !== uid;
+            }
+          }
+        } catch (selfErr) {
+          console.warn('Could not inspect collaborator fleet status:', selfErr);
+        }
+      }
+
+      const effectiveUid = isCollaborator && targetOwnerUid ? targetOwnerUid : uid;
+
+      // Seed from target-scoped cache first (never mix collaborator's old cache into owner's seasons)
+      try {
+        const scopedCache = effectiveUid ? localStorage.getItem(this.getCacheKey(effectiveUid)) : null;
+        const fallbackCache = !isCollaborator ? localStorage.getItem(SEASONS_CACHE_KEY) : null;
+        const rawCache = scopedCache || fallbackCache;
+        if (rawCache) {
+          const parsed = JSON.parse(rawCache);
+          if (Array.isArray(parsed)) {
+            parsed.forEach((s: Season) => {
+              if (s && s.id) seasonsMap.set(s.id, s);
+            });
+          }
+        }
+      } catch {}
+
+      if (effectiveUid) {
+        // 1. Primary Source: target owner's users/{effectiveUid} document
+        try {
+          const userRef = doc(this.firestore, 'users', effectiveUid);
           const userSnap = await getDoc(userRef);
           if (userSnap.exists()) {
             const userData = userSnap.data();
             const storedSeasons = userData?.['seasons'];
             const defaultSeasonId = userData?.['defaultSeasonId'];
 
-            if (Array.isArray(storedSeasons)) {
+            if (Array.isArray(storedSeasons) && storedSeasons.length > 0) {
+              // Authoritative cloud list replaces stale cache
+              seasonsMap.clear();
               storedSeasons.forEach((s: any) => {
                 if (s && s.id) {
                   seasonsMap.set(s.id, {
@@ -137,33 +243,67 @@ export class SeasonService {
           console.warn('Could not read seasons from user document:', userDocErr);
         }
 
-        // 2. Secondary Source: 'seasons' collection (if permissions allow)
+        // 2. Fleet Group Source (especially useful if owner synced seasons to fleet_groups)
+        try {
+          const fleetRef = doc(this.firestore, 'fleet_groups', effectiveUid);
+          const fleetSnap = await getDoc(fleetRef);
+          if (fleetSnap.exists()) {
+            const fleetData = fleetSnap.data();
+            const fleetSeasons = fleetData?.['seasons'];
+            const fleetDefaultId = fleetData?.['defaultSeasonId'];
+            if (Array.isArray(fleetSeasons) && fleetSeasons.length > 0) {
+              // If user doc had none or fleet doc has explicit seasons, merge/apply default
+              if (seasonsMap.size === 0) {
+                fleetSeasons.forEach((s: any) => {
+                  if (s && s.id) {
+                    seasonsMap.set(s.id, {
+                      ...s,
+                      isDefault: fleetDefaultId ? s.id === fleetDefaultId : Boolean(s.isDefault)
+                    });
+                  }
+                });
+              } else if (fleetDefaultId) {
+                seasonsMap.forEach((val, key) => {
+                  seasonsMap.set(key, { ...val, isDefault: key === fleetDefaultId });
+                });
+              }
+            }
+          }
+        } catch {
+          // Safe fallback if fleet doc does not exist yet
+        }
+
+        // 3. Secondary Source: 'seasons' collection (owner's seasons)
         try {
           const ref = collection(this.firestore, 'seasons');
-          const q = query(ref, where('uid', '==', uid));
+          const q = query(ref, where('uid', '==', effectiveUid));
           const snap = await getDocs(q);
-          snap.docs.forEach(d => {
+          snap.docs.forEach((d) => {
             if (!seasonsMap.has(d.id)) {
               seasonsMap.set(d.id, { id: d.id, ...d.data() } as Season);
             }
           });
-        } catch (colErr) {
-          // It is expected that root collection queries may fail with permission errors if rules are locked down
+        } catch {
+          // Expected if rules restrict root collection
         }
       }
 
       const list = Array.from(seasonsMap.values());
 
-      // If user has no seasons configured yet, provide sensible initial defaults
+      // If no seasons configured yet, provide initial defaults (only persist if user is the owner)
       if (list.length === 0) {
         list.push(...DEFAULT_INITIAL_SEASONS);
-        if (uid) {
+        if (uid && !isCollaborator) {
           try {
             const userRef = doc(this.firestore, 'users', uid);
-            setDoc(userRef, {
-              seasons: list,
-              defaultSeasonId: list[0].id
-            }, { merge: true });
+            setDoc(
+              userRef,
+              {
+                seasons: list,
+                defaultSeasonId: list[0].id
+              },
+              { merge: true }
+            );
           } catch {
             // Ignore background save error
           }
@@ -178,12 +318,12 @@ export class SeasonService {
       });
 
       // Ensure at least one default if seasons exist
-      if (list.length > 0 && !list.some(s => s.isDefault)) {
-        list[0].isDefault = true;
+      if (list.length > 0 && !list.some((s) => s.isDefault)) {
+        list[0] = { ...list[0], isDefault: true };
       }
 
       this.seasonsSignal.set(list);
-      this.saveCache(list);
+      this.saveCache(list, effectiveUid);
       return list;
     } catch (err) {
       console.warn('Error in loadSeasons, keeping local cache:', err);
@@ -193,10 +333,27 @@ export class SeasonService {
     }
   }
 
+  private async syncOwnerSeasonsToFleet(uid: string, seasons: Season[], defaultSeasonId: string): Promise<void> {
+    if (!uid) return;
+    try {
+      const fleetRef = doc(this.firestore, `fleet_groups/${uid}`);
+      await setDoc(
+        fleetRef,
+        {
+          seasons,
+          defaultSeasonId,
+          updatedAt: new Date().toISOString()
+        },
+        { merge: true }
+      );
+    } catch {
+      // Safe fallback if owner fleet group hasn't been created yet
+    }
+  }
+
   /**
-   * Add a new season.
-   * Persists safely into users/{uid} document (which is guaranteed to have write permission),
-   * also attempts root collection write gracefully, and immediately updates local cache.
+   * Add a new season (Owner only — blocked for collaborators).
+   * Persists safely into users/{uid} and fleet_groups/{uid} documents.
    */
   async addSeason(data: {
     name: string;
@@ -205,6 +362,10 @@ export class SeasonService {
     year: number;
     isDefault?: boolean;
   }): Promise<string> {
+    if (this.isCollaboratorRole()) {
+      throw new Error('सीज़न केवल फ्लीट मालिक द्वारा जोड़े जा सकते हैं');
+    }
+
     const uid = this.auth.currentUser?.uid || '';
     const currentList = this.seasonsSignal().slice();
     const shouldBeDefault = data.isDefault ?? (currentList.length === 0);
@@ -223,24 +384,28 @@ export class SeasonService {
     };
 
     // If default, unset previous default from other seasons
-    let updatedList = currentList.map(s => shouldBeDefault ? { ...s, isDefault: false } : s);
+    const updatedList = currentList.map(s => shouldBeDefault ? { ...s, isDefault: false } : s);
     updatedList.unshift(newSeason);
+
+    const activeDefaultId = updatedList.find(s => s.isDefault)?.id || '';
 
     // Update local state and cache immediately (optimistic UI)
     this.seasonsSignal.set(updatedList);
-    this.saveCache(updatedList);
+    this.saveCache(updatedList, uid);
 
-    // 1. Primary Cloud Persistence: Save into users/{uid} document
+    // 1. Primary Cloud Persistence: Save into users/{uid} and fleet_groups/{uid} documents
     if (uid) {
       try {
         const userRef = doc(this.firestore, 'users', uid);
         await setDoc(userRef, {
           seasons: updatedList,
-          ...(shouldBeDefault ? { defaultSeasonId: newId } : {})
+          ...(activeDefaultId ? { defaultSeasonId: activeDefaultId } : {})
         }, { merge: true });
       } catch (userErr) {
         console.warn('Could not save seasons array to user doc:', userErr);
       }
+
+      await this.syncOwnerSeasonsToFleet(uid, updatedList, activeDefaultId);
 
       // 2. Secondary Cloud Persistence: Attempt root 'seasons' collection without crashing on rules error
       try {
@@ -255,9 +420,13 @@ export class SeasonService {
   }
 
   /**
-   * Update an existing season.
+   * Update an existing season (Owner only — blocked for collaborators).
    */
   async updateSeason(id: string, data: Partial<Season>): Promise<void> {
+    if (this.isCollaboratorRole()) {
+      throw new Error('सीज़न केवल फ्लीट मालिक द्वारा बदले जा सकते हैं');
+    }
+
     const uid = this.auth.currentUser?.uid || '';
     const currentList = this.seasonsSignal().slice();
     const isTargetDefault = data.isDefault === true;
@@ -279,21 +448,24 @@ export class SeasonService {
       return s;
     });
 
-    this.seasonsSignal.set(updatedList);
-    this.saveCache(updatedList);
+    const activeDefaultId = updatedList.find(s => s.isDefault)?.id || '';
 
-    // 1. Primary Cloud Persistence: users/{uid}
+    this.seasonsSignal.set(updatedList);
+    this.saveCache(updatedList, uid);
+
+    // 1. Primary Cloud Persistence: users/{uid} + fleet_groups/{uid}
     if (uid) {
       try {
         const userRef = doc(this.firestore, 'users', uid);
-        const activeDefault = updatedList.find(s => s.isDefault);
         await setDoc(userRef, {
           seasons: updatedList,
-          defaultSeasonId: activeDefault?.id || ''
+          defaultSeasonId: activeDefaultId
         }, { merge: true });
       } catch (userErr) {
         console.warn('Could not update seasons in user doc:', userErr);
       }
+
+      await this.syncOwnerSeasonsToFleet(uid, updatedList, activeDefaultId);
 
       // 2. Secondary Cloud Persistence: root 'seasons' collection
       try {
@@ -309,9 +481,13 @@ export class SeasonService {
   }
 
   /**
-   * Set a season as default.
+   * Set a season as default (Owner only — blocked for collaborators).
    */
   async setDefaultSeason(seasonId: string): Promise<void> {
+    if (this.isCollaboratorRole()) {
+      throw new Error('डिफ़ॉल्ट सीज़न केवल फ्लीट मालिक द्वारा तय किया जा सकता है');
+    }
+
     const uid = this.auth.currentUser?.uid || '';
     const currentList = this.seasonsSignal().slice();
 
@@ -321,9 +497,9 @@ export class SeasonService {
     }));
 
     this.seasonsSignal.set(updatedList);
-    this.saveCache(updatedList);
+    this.saveCache(updatedList, uid);
 
-    // 1. Primary Cloud Persistence: users/{uid}
+    // 1. Primary Cloud Persistence: users/{uid} + fleet_groups/{uid}
     if (uid) {
       try {
         const userRef = doc(this.firestore, 'users', uid);
@@ -335,51 +511,60 @@ export class SeasonService {
         console.warn('Could not set default season in user doc:', userErr);
       }
 
+      await this.syncOwnerSeasonsToFleet(uid, updatedList, seasonId);
+
       // 2. Secondary: try updating root collection
       try {
         const seasonDocRef = doc(this.firestore, `seasons/${seasonId}`);
         await setDoc(seasonDocRef, { isDefault: true }, { merge: true });
-      } catch (colErr) {
+      } catch {
         // Safely caught
       }
     }
   }
 
   /**
-   * Delete a season with clean synchronization across user doc and local storage.
+   * Delete a season with clean synchronization (Owner only — blocked for collaborators).
    */
   async deleteSeason(seasonId: string): Promise<void> {
+    if (this.isCollaboratorRole()) {
+      throw new Error('सीज़न केवल फ्लीट मालिक द्वारा हटाए जा सकते हैं');
+    }
+
     const uid = this.auth.currentUser?.uid || '';
     const currentList = this.seasonsSignal().slice();
 
-    let filtered = currentList.filter(s => s.id !== seasonId);
+    const filtered = currentList.filter(s => s.id !== seasonId);
 
     // If deleted season was default and others remain, make the first one default
     if (filtered.length > 0 && !filtered.some(s => s.isDefault)) {
       filtered[0] = { ...filtered[0], isDefault: true };
     }
 
-    this.seasonsSignal.set(filtered);
-    this.saveCache(filtered);
+    const activeDefaultId = filtered.find(s => s.isDefault)?.id || '';
 
-    // 1. Primary Cloud Persistence: users/{uid}
+    this.seasonsSignal.set(filtered);
+    this.saveCache(filtered, uid);
+
+    // 1. Primary Cloud Persistence: users/{uid} + fleet_groups/{uid}
     if (uid) {
       try {
         const userRef = doc(this.firestore, 'users', uid);
-        const newDefault = filtered.find(s => s.isDefault);
         await setDoc(userRef, {
           seasons: filtered,
-          defaultSeasonId: newDefault?.id || ''
+          defaultSeasonId: activeDefaultId
         }, { merge: true });
       } catch (userErr) {
         console.warn('Could not delete season in user doc:', userErr);
       }
 
+      await this.syncOwnerSeasonsToFleet(uid, filtered, activeDefaultId);
+
       // 2. Secondary: try deleting from root collection
       try {
         const docRef = doc(this.firestore, `seasons/${seasonId}`);
         await deleteDoc(docRef);
-      } catch (colErr) {
+      } catch {
         // Safely caught
       }
     }

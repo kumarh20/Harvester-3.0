@@ -25,6 +25,7 @@ import { Record as HarvestCuttingRecord } from '../models/record.model';
 import { Reminder } from '../models/reminder.model';
 import { UserService } from '../../services/user/user-service';
 import { HarvesterService } from './harvester.service';
+import { SeasonService } from './season.service';
 
 export interface CollaboratorJoinInfo {
   fleetId: string;
@@ -124,14 +125,22 @@ export class FleetService implements OnDestroy {
 
   private memberUnsubscribe: Unsubscribe | null = null;
   private ownerFleetUnsubscribe: Unsubscribe | null = null;
+  private collaboratorFleetUnsubscribe: Unsubscribe | null = null;
   private userDocUnsubscribe: Unsubscribe | null = null;
 
   constructor(
     private firestore: Firestore,
     private auth: Auth,
     private userService: UserService,
-    private harvesterService: HarvesterService
-  ) {}
+    private harvesterService: HarvesterService,
+    private seasonService: SeasonService
+  ) {
+    this.harvesterService.registerOwnerHarvesterSync(async (harvesters) => {
+      if (this.currentRole() === 'owner') {
+        await this.updateFleetHarvesters(harvesters);
+      }
+    });
+  }
 
   private normalizePhone(raw: unknown): string {
     if (!raw) return '';
@@ -340,6 +349,8 @@ export class FleetService implements OnDestroy {
           if (alreadyActiveInFleet) {
             if (machine !== this.assignedHarvester()) {
               this.assignedHarvester.set(machine);
+              const ownerUid = this.activeFleet()?.ownerUid || fleetId;
+              this.harvesterService.setCollaboratorRestrictions(true, machine, ownerUid);
               if (uid) {
                 if (machine) {
                   localStorage.setItem(`harvester_assigned_machine_${uid}`, machine);
@@ -348,8 +359,9 @@ export class FleetService implements OnDestroy {
                 }
               }
               const fleetHarvesters = this.activeFleet()?.harvesters || [];
-              if (fleetHarvesters.length > 0 && machine) {
-                await this.harvesterService.setHarvesters(fleetHarvesters, machine);
+              const merged = fleetHarvesters.length > 0 ? fleetHarvesters : (machine ? [machine] : []);
+              if (merged.length > 0) {
+                this.harvesterService.applyFleetHarvesters(merged, machine || merged[0]);
               }
             }
             return;
@@ -400,16 +412,88 @@ export class FleetService implements OnDestroy {
     } catch {}
   }
 
+  private startRealtimeCollaboratorFleetDocListener(fleetId: string): void {
+    if (this.collaboratorFleetUnsubscribe) {
+      this.collaboratorFleetUnsubscribe();
+      this.collaboratorFleetUnsubscribe = null;
+    }
+
+    if (!fleetId || this.currentRole() !== 'collaborator') return;
+
+    try {
+      const fleetRef = doc(this.firestore, `fleet_groups/${fleetId}`);
+      this.collaboratorFleetUnsubscribe = onSnapshot(
+        fleetRef,
+        (snap) => {
+          if (!snap.exists() || this.currentRole() !== 'collaborator') return;
+          const uid = this.auth.currentUser?.uid || this.userService.userProfile()?.uid;
+          const fleetData = { id: snap.id, ...snap.data() } as FleetGroup;
+          const cleanPhone = this.getCleanUserPhone();
+          const myMember = (fleetData.members || []).find(
+            (m) => (uid && m.uid === uid) || (cleanPhone && this.normalizePhone(m.phone) === cleanPhone)
+          );
+          const resolvedMachine = (myMember?.assignedHarvester ?? this.assignedHarvester()).trim();
+          const ownerUid = fleetData.ownerUid || fleetData.id || fleetId;
+
+          this.activeFleet.set(fleetData);
+          this.assignedHarvester.set(resolvedMachine);
+
+          if (uid && typeof localStorage !== 'undefined') {
+            localStorage.setItem(`harvester_fleet_${uid}`, JSON.stringify(fleetData));
+            if (resolvedMachine) {
+              localStorage.setItem(`harvester_assigned_machine_${uid}`, resolvedMachine);
+            } else {
+              localStorage.removeItem(`harvester_assigned_machine_${uid}`);
+            }
+          }
+
+          this.harvesterService.setCollaboratorRestrictions(true, resolvedMachine, ownerUid);
+          const availableMachines =
+            fleetData.harvesters && fleetData.harvesters.length > 0
+              ? fleetData.harvesters
+              : resolvedMachine
+              ? [resolvedMachine]
+              : [];
+          if (availableMachines.length > 0) {
+            this.harvesterService.applyFleetHarvesters(
+              availableMachines,
+              resolvedMachine || availableMachines[0]
+            );
+          }
+
+          if (Array.isArray(fleetData.seasons) && fleetData.seasons.length > 0) {
+            this.seasonService.applyFleetSeasons(
+              fleetData.seasons,
+              fleetData.defaultSeasonId,
+              ownerUid
+            );
+          }
+        },
+        (err) => {
+          console.debug('Collaborator fleet doc listener error:', err);
+        }
+      );
+    } catch {}
+  }
+
   private async revertToOwnerState(uid?: string): Promise<void> {
+    if (this.collaboratorFleetUnsubscribe) {
+      this.collaboratorFleetUnsubscribe();
+      this.collaboratorFleetUnsubscribe = null;
+    }
     if (uid && typeof localStorage !== 'undefined') {
       localStorage.setItem(`harvester_role_${uid}`, 'owner');
       localStorage.removeItem(`harvester_fleet_${uid}`);
       localStorage.removeItem(`harvester_assigned_machine_${uid}`);
     }
+    this.harvesterService.setCollaboratorRestrictions(false, '', null);
+    this.seasonService.setCollaboratorContext(false, null);
     this.currentRole.set('owner');
     this.activeFleet.set(null);
     this.assignedHarvester.set('');
     await this.loadFleetContext();
+    await this.harvesterService.loadHarvesters();
+    await this.seasonService.loadSeasons(uid);
   }
 
   private async activateCollaboratorFleet(
@@ -461,7 +545,8 @@ export class FleetService implements OnDestroy {
     const myMember = (fleetData.members || []).find(
       (m) => (uid && m.uid === uid) || (cleanPhone && this.normalizePhone(m.phone) === cleanPhone)
     );
-    const resolvedMachine = machine || myMember?.assignedHarvester || '';
+    const resolvedMachine = (machine || myMember?.assignedHarvester || '').trim();
+    const ownerUid = fleetData.ownerUid || fleetId;
 
     this.currentRole.set('collaborator');
     this.activeFleet.set(fleetData);
@@ -478,6 +563,10 @@ export class FleetService implements OnDestroy {
       }
     }
 
+    // Lock harvester and season contexts to inviting owner's fleet
+    this.harvesterService.setCollaboratorRestrictions(true, resolvedMachine, ownerUid);
+    this.seasonService.setCollaboratorContext(true, ownerUid);
+
     const availableMachines =
       fleetData.harvesters && fleetData.harvesters.length > 0
         ? fleetData.harvesters
@@ -485,11 +574,18 @@ export class FleetService implements OnDestroy {
         ? [resolvedMachine]
         : [];
     if (availableMachines.length > 0) {
-      await this.harvesterService.setHarvesters(
+      this.harvesterService.applyFleetHarvesters(
         availableMachines,
         resolvedMachine || availableMachines[0]
       );
     }
+
+    if (Array.isArray(fleetData.seasons) && fleetData.seasons.length > 0) {
+      this.seasonService.applyFleetSeasons(fleetData.seasons, fleetData.defaultSeasonId, ownerUid);
+    }
+    await this.seasonService.loadSeasons(ownerUid);
+
+    this.startRealtimeCollaboratorFleetDocListener(fleetId);
   }
 
   /**
@@ -717,6 +813,10 @@ export class FleetService implements OnDestroy {
       this.ownerFleetUnsubscribe();
       this.ownerFleetUnsubscribe = null;
     }
+    if (this.collaboratorFleetUnsubscribe) {
+      this.collaboratorFleetUnsubscribe();
+      this.collaboratorFleetUnsubscribe = null;
+    }
     if (this.userDocUnsubscribe) {
       this.userDocUnsubscribe();
       this.userDocUnsubscribe = null;
@@ -897,12 +997,20 @@ export class FleetService implements OnDestroy {
     }
 
     // 4. User is Owner
+    if (this.collaboratorFleetUnsubscribe) {
+      this.collaboratorFleetUnsubscribe();
+      this.collaboratorFleetUnsubscribe = null;
+    }
+    this.harvesterService.setCollaboratorRestrictions(false, '', null);
+    this.seasonService.setCollaboratorContext(false, null);
     this.currentRole.set('owner');
     this.assignedHarvester.set('');
     localStorage.setItem(`harvester_role_${uid}`, 'owner');
     localStorage.removeItem(`harvester_assigned_machine_${uid}`);
 
-    const currentHarvesters = this.harvesterService.harvesters();
+    const currentHarvesters = await this.harvesterService.loadHarvesters();
+    const ownerSeasons = await this.seasonService.loadSeasons(uid);
+    const ownerDefaultSeasonId = this.seasonService.defaultSeason()?.id || '';
 
     try {
       const myFleetRef = doc(this.firestore, 'fleet_groups', uid);
@@ -918,6 +1026,14 @@ export class FleetService implements OnDestroy {
         ) {
           fleetData.harvesters = currentHarvesters;
           patch.harvesters = currentHarvesters;
+        }
+        if (ownerSeasons && ownerSeasons.length > 0 && (!fleetData.seasons || fleetData.seasons.length === 0)) {
+          fleetData.seasons = ownerSeasons;
+          patch.seasons = ownerSeasons;
+        }
+        if (ownerDefaultSeasonId && !fleetData.defaultSeasonId) {
+          fleetData.defaultSeasonId = ownerDefaultSeasonId;
+          patch.defaultSeasonId = ownerDefaultSeasonId;
         }
         if (profile?.name && (!fleetData.ownerName || fleetData.ownerName === 'Owner')) {
           fleetData.ownerName = profile.name;
@@ -949,6 +1065,8 @@ export class FleetService implements OnDestroy {
           ownerPhone: profile?.phone || '',
           businessName: profile?.businessName || 'Harvester Fleet',
           harvesters: currentHarvesters.length > 0 ? currentHarvesters : ['Harvester 1'],
+          seasons: ownerSeasons,
+          defaultSeasonId: ownerDefaultSeasonId,
           members: [
             {
               uid,
@@ -1219,6 +1337,13 @@ export class FleetService implements OnDestroy {
       });
     } catch {}
 
+    if (this.collaboratorFleetUnsubscribe) {
+      this.collaboratorFleetUnsubscribe();
+      this.collaboratorFleetUnsubscribe = null;
+    }
+    this.harvesterService.setCollaboratorRestrictions(false, '', null);
+    this.seasonService.setCollaboratorContext(false, null);
+
     if (fleet?.id) {
       localStorage.removeItem(`fleet_join_ack_${fleet.id}`);
     }
@@ -1231,6 +1356,8 @@ export class FleetService implements OnDestroy {
     this.assignedHarvester.set('');
 
     await this.loadFleetContext();
+    await this.harvesterService.loadHarvesters();
+    await this.seasonService.loadSeasons(user.uid);
   }
 
   /**

@@ -1,4 +1,4 @@
-import { Component, OnInit, signal, computed, ViewEncapsulation } from '@angular/core';
+import { Component, OnInit, signal, computed, effect, ViewEncapsulation } from '@angular/core';
 import { FormBuilder, FormGroup, ReactiveFormsModule, Validators } from '@angular/forms';
 import { ActivatedRoute, Router } from '@angular/router';
 import { MatFormFieldModule } from '@angular/material/form-field';
@@ -113,13 +113,13 @@ export class RemindersComponent implements OnInit {
   });
 
   onReminderHarvesterInput(event: Event): void {
-    if (this.isHarvesterLocked()) return;
+    if (this.isHarvesterLocked() || this.fleetService.isCollaborator()) return;
     const target = event.target as HTMLInputElement;
     this.reminderHarvesterQuery.set(target.value || '');
   }
 
   onReminderHarvesterFocus(): void {
-    if (this.isHarvesterLocked()) return;
+    if (this.isHarvesterLocked() || this.fleetService.isCollaborator()) return;
     this.reminderHarvesterQuery.set('');
   }
 
@@ -157,6 +157,18 @@ export class RemindersComponent implements OnInit {
     public fleetService: FleetService
   ) {
     this.initializeForm();
+
+    effect(() => {
+      const locked = this.isHarvesterLocked();
+      const assigned = this.fleetService.assignedHarvester().trim();
+      const isEdit = this.isEditMode();
+      if (locked && assigned && !isEdit && this.bookingForm) {
+        const current = (this.bookingForm.get('harvester')?.value || '').toString().trim();
+        if (current !== assigned) {
+          this.bookingForm.patchValue({ harvester: assigned }, { emitEvent: false });
+        }
+      }
+    });
   }
 
   goBack(): void {
@@ -957,11 +969,18 @@ export class RemindersComponent implements OnInit {
         }
       }
 
-      const reminderHarvester = (this.isHarvesterLocked() && !this.isEditMode())
-        ? this.fleetService.assignedHarvester().trim()
-        : ((val.harvester || '').trim() || this.harvesterService.getDefaultHarvester());
-      if (val.harvester && val.harvester.trim() && this.fleetService.isOwner()) {
-        this.harvesterService.addHarvester(val.harvester.trim());
+      const rawReminderHarvester = (val.harvester || '').trim();
+      let reminderHarvester = rawReminderHarvester || this.harvesterService.getDefaultHarvester();
+      if (this.isHarvesterLocked() && !this.isEditMode()) {
+        reminderHarvester = this.fleetService.assignedHarvester().trim();
+      } else if (this.fleetService.isCollaborator()) {
+        const allowedList = this.harvesterService.harvesters();
+        if (!rawReminderHarvester || (allowedList.length > 0 && !allowedList.includes(rawReminderHarvester))) {
+          reminderHarvester = this.harvesterService.getDefaultHarvester();
+        }
+      }
+      if (reminderHarvester && this.fleetService.isOwner()) {
+        this.harvesterService.addHarvester(reminderHarvester);
       }
 
       const reminderData = {

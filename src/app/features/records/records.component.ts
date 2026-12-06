@@ -1783,6 +1783,9 @@ export class RecordsComponent implements OnInit, OnDestroy {
       const rate = Number(reminder.ratePerAcre) || 0;
       const total = reminder.estimatedTotal || Math.round(acres * rate);
 
+      const forcedHarvester = this.fleetService.hasAssignedHarvesterLock()
+        ? this.fleetService.assignedHarvester().trim()
+        : (reminder.harvester || this.harvesterService.getDefaultHarvester());
       const resolvedSeason = this.seasonService.getSeasonForDate(reminder.scheduledDate);
       const recordData = {
         farmerName: reminder.farmerName,
@@ -1794,7 +1797,7 @@ export class RecordsComponent implements OnInit, OnDestroy {
         totalPayment: total,
         paidOnSight: 0,
         pendingAmount: total,
-        harvester: reminder.harvester || this.harvesterService.getDefaultHarvester(),
+        harvester: forcedHarvester,
         markedAsPaid: false,
         ...(resolvedSeason?.id ? { seasonId: resolvedSeason.id } : {})
       };

@@ -100,11 +100,13 @@
                                 matInput 
                                 type="text"
                                 formControlName="harvester"
-                                [readonly]="isHarvesterLocked()"
+                                [readonly]="isHarvesterLocked() || fleetService.isCollaborator()"
                                 [matAutocomplete]="autoHarvester"
+                                [matAutocompleteDisabled]="isHarvesterLocked()"
                                 #harvesterInputTrigger="matAutocompleteTrigger"
                                 (input)="onHarvesterInput($event)"
                                 (focus)="onHarvesterFocus()"
+                                (click)="!isHarvesterLocked() && fleetService.isCollaborator() && toggleHarvesterPanel(harvesterInputTrigger)"
                                 [placeholder]="translationService.getCurrentLanguage() === 'hi' ? 'हार्वेस्टर का नाम दर्ज करें या चुनें' : 'Enter or select harvester name'"
                                 autocomplete="off"
                                 id="input-harvester-field" />

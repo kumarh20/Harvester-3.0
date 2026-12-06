@@ -278,10 +278,12 @@
                                 <div class="modal-empty-box">
                                     <mat-icon class="empty-ico">agriculture</mat-icon>
                                     <p class="empty-txt">{{ translationService.get('settings.harvesterRequired') || 'कोई मशीन नहीं मिली' }}</p>
-                                    <button type="button" class="modal-primary-btn" (click)="openAddHarvesterDialog()">
-                                        <mat-icon>add</mat-icon>
-                                        <span>{{ translationService.get('settings.addHarvester') }}</span>
-                                    </button>
+                                    @if (fleetService.isOwner()) {
+                                        <button type="button" class="modal-primary-btn" (click)="openAddHarvesterDialog()">
+                                            <mat-icon>add</mat-icon>
+                                            <span>{{ translationService.get('settings.addHarvester') }}</span>
+                                        </button>
+                                    }
                                 </div>
                             } @else {
                                 @for (name of filteredHarvesters(); track $index; let i = $index) {
@@ -1164,26 +1166,36 @@
                                 }
                             </div>
 
-                            <!-- Card 6: My Preferred Harvester (Personal) -->
+                            <!-- Card 6: My Preferred Harvester (Personal, locked if assigned by owner) -->
                             <div class="pref-option-card">
                                 <div class="pref-card-header-row">
                                     <div class="pref-icon-box teal">
-                                        <mat-icon>agriculture</mat-icon>
+                                        <mat-icon>{{ fleetService.hasAssignedHarvesterLock() ? 'lock' : 'agriculture' }}</mat-icon>
                                     </div>
                                     <div class="pref-card-text">
                                         <span class="pref-card-title">{{ translationService.getCurrentLanguage() === 'hi' ? 'मेरी पसंदीदा मशीन' : 'My Default Harvester' }}</span>
-                                        <span class="pref-card-desc">{{ translationService.getCurrentLanguage() === 'hi' ? 'नया रिकॉर्ड जोड़ते समय यह मशीन स्वतः चुनी जाएगी' : 'Pre-selected machine in new record form' }}</span>
+                                        <span class="pref-card-desc">
+                                            {{ fleetService.hasAssignedHarvesterLock()
+                                                ? (translationService.getCurrentLanguage() === 'hi' ? 'मालिक द्वारा तय साझा मशीन (बदला नहीं जा सकता)' : 'Fixed shared machine assigned by owner')
+                                                : (translationService.getCurrentLanguage() === 'hi' ? 'नया रिकॉर्ड जोड़ते समय यह मशीन स्वतः चुनी जाएगी' : 'Pre-selected machine in new record form') }}
+                                        </span>
                                     </div>
                                 </div>
                                 <div class="pref-field-row" style="margin-top: 10px;">
-                                    <select 
-                                        [ngModel]="harvesterService.defaultHarvester()" 
-                                        (ngModelChange)="setPersonalDefaultHarvester($event)"
-                                        class="modal-form-select">
-                                        @for (h of harvesterService.harvesters(); track h) {
-                                            <option [value]="h">{{ h }}</option>
-                                        }
-                                    </select>
+                                    @if (fleetService.hasAssignedHarvesterLock()) {
+                                        <select class="modal-form-select" [disabled]="true">
+                                            <option [value]="fleetService.assignedHarvester()" selected>{{ fleetService.assignedHarvester() }}</option>
+                                        </select>
+                                    } @else {
+                                        <select 
+                                            [ngModel]="harvesterService.defaultHarvester()" 
+                                            (ngModelChange)="setPersonalDefaultHarvester($event)"
+                                            class="modal-form-select">
+                                            @for (h of harvesterService.harvesters(); track h) {
+                                                <option [value]="h">{{ h }}</option>
+                                            }
+                                        </select>
+                                    }
                                 </div>
                             </div>
                         </div>

@@ -629,6 +629,13 @@ export class SettingsComponent implements OnInit, OnDestroy {
   }
 
   async setDefaultHarvester(name: string): Promise<void> {
+    if (!this.fleetService.isOwner()) {
+      const isHi = this.languageService.getCurrentLanguage() === 'hi';
+      this.toastService.error(
+        isHi ? 'डिफ़ॉल्ट हार्वेस्टर केवल फ्लीट मालिक द्वारा तय किया जा सकता है।' : 'Default harvester can only be set by the fleet owner.'
+      );
+      return;
+    }
     if (!name || !name.trim()) return;
     try {
       await this.harvesterService.setDefaultHarvester(name.trim());
@@ -938,8 +945,14 @@ export class SettingsComponent implements OnInit, OnDestroy {
   }
 
   async setPersonalDefaultHarvester(name: string): Promise<void> {
-    await this.harvesterService.setDefaultHarvester(name);
     const isHi = this.languageService.getCurrentLanguage() === 'hi';
+    if (this.fleetService.hasAssignedHarvesterLock()) {
+      this.toastService.info(
+        isHi ? 'आपकी मशीन मालिक द्वारा तय की गई है और बदली नहीं जा सकती।' : 'Your assigned harvester is fixed by the fleet owner.'
+      );
+      return;
+    }
+    await this.harvesterService.setDefaultHarvester(name);
     this.toastService.success(isHi ? `डिफ़ॉल्ट मशीन: ${name}` : `Default machine: ${name}`);
   }
 
