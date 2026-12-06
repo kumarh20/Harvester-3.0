@@ -10,9 +10,7 @@ import { initializeApp, getApp } from 'firebase/app';
 import {
   getFirestore,
   initializeFirestore,
-  memoryLocalCache,
-  persistentLocalCache,
-  persistentMultipleTabManager
+  memoryLocalCache
 } from 'firebase/firestore';
 import {
   browserLocalPersistence,
@@ -65,16 +63,9 @@ export const appConfig: ApplicationConfig = {
     provideFirestore(() => {
       const app = getApp();
       try {
-        if (Capacitor.isNativePlatform()) {
-          return initializeFirestore(app, {
-            localCache: memoryLocalCache(),
-            experimentalAutoDetectLongPolling: true
-          });
-        }
         return initializeFirestore(app, {
-          localCache: persistentLocalCache({
-            tabManager: persistentMultipleTabManager()
-          })
+          localCache: memoryLocalCache(),
+          ...(Capacitor.isNativePlatform() ? { experimentalAutoDetectLongPolling: true } : {})
         });
       } catch {
         return getFirestore(app);

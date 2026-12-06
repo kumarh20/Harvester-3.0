@@ -268,7 +268,7 @@ export class HeaderComponent implements OnInit {
       });
     } catch (err) {
       console.error('Logout error:', err);
-      this.authService.clearSensitiveSessionData();
+      this.authService.clearSensitiveSessionData(true);
       await signOut(this.auth).catch(() => {});
       this.ngZone.run(() => {
         this.router.navigate(['/auth']);

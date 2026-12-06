@@ -14,27 +14,6 @@ import {
 import { FleetRuntimeStore } from '../../core/services/fleet-runtime.store';
 import { waitForAuthReady } from '../../core/utils/firebase-auth.utils';
 
-const LEGACY_APP_STORAGE_PREFIXES = [
-  'harvester_',
-  'fleet_join_ack_',
-  'user_phone_',
-  'harvesters_'
-];
-
-const LEGACY_APP_STORAGE_KEYS = new Set([
-  'harvesters_list',
-  'defaultHarvester',
-  'defaultRatePerAcre',
-  'preferredUnit',
-  'notificationsEnabled',
-  'currencyFormat',
-  'theme',
-  'language',
-  'user_name',
-  'businessName',
-  'chunk_reload_ts'
-]);
-
 // Refresh JWT proactively when less than 5 minutes remain before expiry
 const TOKEN_REFRESH_BUFFER_MS = 5 * 60 * 1000;
 
@@ -179,28 +158,31 @@ export class AuthService implements OnDestroy {
     return result.user;
   }
 
-  private isLegacyAppKey(key: string): boolean {
+  private isProtectedAuthPersistenceKey(key: string): boolean {
     if (!key) return false;
-    // Never delete Firebase Auth SDK persistence keys (firebase:authUser:*, firebase:persistence:*)
-    if (key.startsWith('firebase:') || key.startsWith('firebaseui:')) {
-      return false;
-    }
-    if (LEGACY_APP_STORAGE_KEYS.has(key)) return true;
-    return LEGACY_APP_STORAGE_PREFIXES.some((prefix) => key.startsWith(prefix));
+    return (
+      key.startsWith('firebase:authUser:AIzaSyDOeKhANqqFns6voixH0ugud6LF0ABoxOE:') ||
+      key.startsWith('firebase:persistence:AIzaSyDOeKhANqqFns6voixH0ugud6LF0ABoxOE:')
+    );
   }
 
   /**
-   * Purges ONLY legacy application keys from browser storage without ever touching
-   * Firebase Auth JWT / Refresh Token persistence entries.
+   * Removes all accumulated browser storage keys (including stale firestore_clients_*,
+   * heartbeat entries, and legacy app keys) on every load/refresh while preserving ONLY
+   * the active Firebase Auth JWT / Refresh Token persistence key (if fallback persistence is active).
    */
-  purgeLegacyBrowserStorage(): void {
+  purgeLegacyBrowserStorage(clearAllIncludingAuth = false): void {
     const cleanStorage = (storage: Storage | undefined) => {
       if (!storage) return;
       try {
+        if (clearAllIncludingAuth) {
+          storage.clear();
+          return;
+        }
         const keysToRemove: string[] = [];
         for (let i = 0; i < storage.length; i++) {
           const k = storage.key(i);
-          if (k && this.isLegacyAppKey(k)) {
+          if (k && !this.isProtectedAuthPersistenceKey(k)) {
             keysToRemove.push(k);
           }
         }
@@ -216,14 +198,14 @@ export class AuthService implements OnDestroy {
     }
   }
 
-  clearSensitiveSessionData(): void {
+  clearSensitiveSessionData(clearAllIncludingAuth = false): void {
     this.runtimeStore.reset();
     this.tokenExpiryMs = 0;
-    this.purgeLegacyBrowserStorage();
+    this.purgeLegacyBrowserStorage(clearAllIncludingAuth);
   }
 
   async logout(): Promise<void> {
-    this.clearSensitiveSessionData();
+    this.clearSensitiveSessionData(true);
     this.currentUser.set(null);
     return signOut(this.auth);
   }
