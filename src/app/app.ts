@@ -106,6 +106,7 @@ export class App implements OnInit {
           this.router.navigate(['/dashboard']);
         } else {
           this.authService.clearSensitiveSessionData();
+          this.fleetService.resetFleetState();
           this.userService.clearProfile();
           this.recordsService.clearAllRecords();
           this.remindersService.clearReminders();

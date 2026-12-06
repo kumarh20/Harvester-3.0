@@ -19,6 +19,7 @@ export class FleetRuntimeStore {
   readonly businessName = signal<string>('');
   readonly userPhone = signal<string>('');
   readonly dismissedDueToken = signal<string | null>(null);
+  readonly resolved = signal<boolean>(false);
 
   getActiveFleetId(currentUid?: string | null): string | null {
     const fleet = this.activeFleet();
@@ -40,5 +41,6 @@ export class FleetRuntimeStore {
     this.businessName.set('');
     this.userPhone.set('');
     this.dismissedDueToken.set(null);
+    this.resolved.set(false);
   }
 }

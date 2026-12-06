@@ -5,6 +5,7 @@ import { MatDialog, MatDialogModule } from '@angular/material/dialog';
 import { FormsModule } from '@angular/forms';
 import { Auth } from '@angular/fire/auth';
 import { type User } from 'firebase/auth';
+import { Subscription } from 'rxjs';
 import { observeAuthState } from '../../core/utils/firebase-auth.utils';
 import { DialogService } from '../../shared/services/dialog.service';
 import { TranslationService } from '../../shared/services/translation.service';
@@ -80,6 +81,9 @@ export class SettingsComponent implements OnInit, OnDestroy {
   userPhoto = computed(() => this.userService.userProfile()?.photoURL || '');
   isSyncing = signal<boolean>(false);
   isUploadingPhoto = signal<boolean>(false);
+  isSettingsReady = computed(() => this.fleetService.isFleetResolved());
+  private authSub: Subscription | null = null;
+  private queryParamsSub: Subscription | null = null;
 
   // Theme preference signal
   isDarkMode = computed(() => this.themeService.isDarkMode());
@@ -164,22 +168,24 @@ export class SettingsComponent implements OnInit, OnDestroy {
 
   ngOnDestroy(): void {
     document.body.classList.remove('settings-modal-open');
+    this.authSub?.unsubscribe();
+    this.queryParamsSub?.unsubscribe();
   }
 
   async ngOnInit(): Promise<void> {
     this.harvestersLoading.set(true);
     try {
+      await this.fleetService.loadFleetContext();
       await Promise.all([
         this.harvesterService.loadHarvesters(),
         this.recordsService.loadRecords(),
-        this.seasonService.loadSeasons(),
-        this.fleetService.loadFleetContext()
+        this.seasonService.loadSeasons()
       ]);
     } finally {
       this.harvestersLoading.set(false);
     }
 
-    this.route.queryParams.subscribe(params => {
+    this.queryParamsSub = this.route.queryParams.subscribe(params => {
       if (params['open'] === 'seasons') {
         this.openModal('seasons');
       } else if (params['open'] === 'team') {
@@ -187,7 +193,7 @@ export class SettingsComponent implements OnInit, OnDestroy {
       }
     });
 
-    observeAuthState(this.auth).subscribe(async (user) => {
+    this.authSub = observeAuthState(this.auth).subscribe(async (user) => {
       this.currentUser.set(user);
       if (user) {
         await this.loadUserData(user.uid);
@@ -215,7 +221,9 @@ export class SettingsComponent implements OnInit, OnDestroy {
   private async loadUserData(uid: string): Promise<void> {
     try {
       this.isSyncing.set(true);
-      await this.fleetService.loadFleetContext();
+      if (!this.fleetService.isFleetResolved()) {
+        await this.fleetService.loadFleetContext();
+      }
 
       const data = await this.userService.getUser(uid) as any;
       if (data) {
