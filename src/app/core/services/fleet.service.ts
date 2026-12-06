@@ -15,6 +15,8 @@ import {
   type Unsubscribe
 } from 'firebase/firestore';
 import { Auth } from '@angular/fire/auth';
+import { HttpClient, HttpHeaders } from '@angular/common/http';
+import { firstValueFrom } from 'rxjs';
 import {
   FleetGroup,
   FleetMember,
@@ -26,6 +28,7 @@ import { Reminder } from '../models/reminder.model';
 import { UserService } from '../../services/user/user-service';
 import { HarvesterService } from './harvester.service';
 import { SeasonService } from './season.service';
+import { BASE_URL } from './otp.service';
 
 export interface CollaboratorJoinInfo {
   fleetId: string;
@@ -131,6 +134,7 @@ export class FleetService implements OnDestroy {
   constructor(
     private firestore: Firestore,
     private auth: Auth,
+    private http: HttpClient,
     private userService: UserService,
     private harvesterService: HarvesterService,
     private seasonService: SeasonService
@@ -195,13 +199,75 @@ export class FleetService implements OnDestroy {
     return '';
   }
 
+  private isPermissionDeniedError(err: any): boolean {
+    const code = String(err?.code || '').toLowerCase();
+    const msg = String(err?.message || '').toLowerCase();
+    return (
+      code.includes('permission-denied') ||
+      msg.includes('missing or insufficient permissions') ||
+      msg.includes('permission_denied')
+    );
+  }
+
+  private async checkAccountViaBackend(cleanPhone: string): Promise<AccountLookupResult | null> {
+    try {
+      let headers = new HttpHeaders();
+      const currentUser = this.auth.currentUser;
+      if (currentUser) {
+        try {
+          const token = await currentUser.getIdToken();
+          if (token) {
+            headers = headers.set('Authorization', `Bearer ${token}`);
+          }
+        } catch {}
+      }
+
+      const response = await firstValueFrom(
+        this.http.post<{
+          success: boolean;
+          exists?: boolean;
+          uid?: string;
+          name?: string;
+          phone?: string;
+          businessName?: string;
+        }>(
+          `${BASE_URL}/api/check-account`,
+          { phoneNumber: cleanPhone },
+          { headers }
+        )
+      );
+
+      if (response && response.success) {
+        if (response.exists) {
+          return {
+            exists: true,
+            uid: response.uid || `phone_${cleanPhone}`,
+            name: response.name || '',
+            phone: cleanPhone,
+            businessName: response.businessName || ''
+          };
+        }
+        return { exists: false };
+      }
+    } catch (backendErr) {
+      console.debug('Backend account lookup fallback unavailable:', backendErr);
+    }
+    return null;
+  }
+
   /**
    * Check whether a registered account exists on the platform for the given 10-digit phone number.
+   * Uses isolated Firestore lookups plus Vercel Firebase Admin fallback if client Firestore rules
+   * restrict cross-user reads or if the user exists only in Firebase Auth.
    */
   async checkRegisteredAccountByPhone(targetPhone: string): Promise<AccountLookupResult> {
     const cleanPhone = this.normalizePhone(targetPhone);
     if (cleanPhone.length !== 10 || !/^[6-9]\d{9}$/.test(cleanPhone)) {
       return { exists: false };
+    }
+
+    if (!this.auth.currentUser && typeof this.auth.authStateReady === 'function') {
+      await this.auth.authStateReady().catch(() => {});
     }
 
     const isGenuineUserDoc = (data: any): boolean => {
@@ -214,8 +280,12 @@ export class FleetService implements OnDestroy {
       );
     };
 
+    let hadPermissionError = false;
+    let hadOtherFirestoreError = false;
+    let lastFirestoreError: any = null;
+
+    // 1. Direct phone-based user doc (WhatsApp/Phone auth)
     try {
-      // 1. Direct phone-based user doc (WhatsApp/Phone auth)
       const directRef = doc(this.firestore, `users/phone_${cleanPhone}`);
       const directSnap = await getDoc(directRef);
       if (directSnap.exists()) {
@@ -230,12 +300,21 @@ export class FleetService implements OnDestroy {
           };
         }
       }
+    } catch (e: any) {
+      lastFirestoreError = e;
+      if (this.isPermissionDeniedError(e)) {
+        hadPermissionError = true;
+      } else {
+        hadOtherFirestoreError = true;
+      }
+    }
 
-      // 2. Query users collection by various phone formats
-      const usersRef = collection(this.firestore, 'users');
-      const phoneVariants = [cleanPhone, `+91${cleanPhone}`, `91${cleanPhone}`];
+    // 2. Query users collection by various phone formats
+    const usersRef = collection(this.firestore, 'users');
+    const phoneVariants = [cleanPhone, `+91${cleanPhone}`, `91${cleanPhone}`];
 
-      for (const variant of phoneVariants) {
+    for (const variant of phoneVariants) {
+      try {
         const q = query(usersRef, where('phone', '==', variant), limit(1));
         const snap = await getDocs(q);
         if (!snap.empty) {
@@ -251,9 +330,33 @@ export class FleetService implements OnDestroy {
             };
           }
         }
+      } catch (e: any) {
+        lastFirestoreError = e;
+        if (this.isPermissionDeniedError(e)) {
+          hadPermissionError = true;
+          break;
+        } else {
+          hadOtherFirestoreError = true;
+        }
       }
-    } catch (e: any) {
-      console.warn('Error checking user account by phone:', e?.message || e);
+    }
+
+    // 3. Backend Admin fallback (bypasses client Firestore rules & also checks Firebase Auth)
+    const backendResult = await this.checkAccountViaBackend(cleanPhone);
+    if (backendResult !== null) {
+      return backendResult;
+    }
+
+    // 4. Report accurate error if Firestore failed and backend fallback was unavailable
+    if (hadPermissionError) {
+      console.warn('Error checking user account by phone:', lastFirestoreError?.message || lastFirestoreError);
+      throw new Error(
+        'Firebase Firestore Rules की अनुमति नहीं है (Missing permissions)। कृपया Firebase Console में प्रोजेक्ट की firestore.rules फाइल Publish करें।'
+      );
+    }
+
+    if (hadOtherFirestoreError) {
+      console.warn('Error checking user account by phone:', lastFirestoreError?.message || lastFirestoreError);
       throw new Error('अकाउंट जांचने में समस्या आई। कृपया इंटरनेट कनेक्शन जांचें और पुनः प्रयास करें।');
     }
 
@@ -1179,39 +1282,48 @@ export class FleetService implements OnDestroy {
       updatedAt: nowIso
     };
 
-    // 2. Update owner's fleet_groups document
-    const fleetRef = doc(this.firestore, `fleet_groups/${uid}`);
-    await setDoc(
-      fleetRef,
-      {
+    try {
+      // 2. Update owner's fleet_groups document
+      const fleetRef = doc(this.firestore, `fleet_groups/${uid}`);
+      await setDoc(
+        fleetRef,
+        {
+          ownerUid: uid,
+          ownerName,
+          ownerPhone,
+          businessName,
+          harvesters: updatedFleet.harvesters,
+          members: updatedMembers,
+          updatedAt: nowIso
+        },
+        { merge: true }
+      );
+
+      // 3. Write/overwrite pending invite on fleet_members_by_phone/{cleanPhone}
+      // (Explicit set without merge ensures declined/old records cleanly reset to 'pending')
+      const phoneMapRef = doc(this.firestore, `fleet_members_by_phone/${cleanPhone}`);
+      await setDoc(phoneMapRef, {
+        fleetId: uid,
         ownerUid: uid,
         ownerName,
         ownerPhone,
         businessName,
-        harvesters: updatedFleet.harvesters,
-        members: updatedMembers,
+        phone: cleanPhone,
+        memberUid,
+        name: memberName,
+        assignedHarvester: params.assignedHarvester || '',
+        status: 'pending',
+        invitedAt: nowIso,
         updatedAt: nowIso
-      },
-      { merge: true }
-    );
-
-    // 3. Write/overwrite pending invite on fleet_members_by_phone/{cleanPhone}
-    // (Explicit set without merge ensures declined/old records cleanly reset to 'pending')
-    const phoneMapRef = doc(this.firestore, `fleet_members_by_phone/${cleanPhone}`);
-    await setDoc(phoneMapRef, {
-      fleetId: uid,
-      ownerUid: uid,
-      ownerName,
-      ownerPhone,
-      businessName,
-      phone: cleanPhone,
-      memberUid,
-      name: memberName,
-      assignedHarvester: params.assignedHarvester || '',
-      status: 'pending',
-      invitedAt: nowIso,
-      updatedAt: nowIso
-    });
+      });
+    } catch (err: any) {
+      if (this.isPermissionDeniedError(err)) {
+        throw new Error(
+          'Firebase Firestore Rules में लिखने की अनुमति नहीं है (Missing permissions)। कृपया Firebase Console में प्रोजेक्ट की firestore.rules फाइल Publish करें।'
+        );
+      }
+      throw err;
+    }
 
     this.activeFleet.set(updatedFleet);
     localStorage.setItem(`harvester_fleet_${uid}`, JSON.stringify(updatedFleet));

@@ -38,22 +38,27 @@ service cloud.firestore {
       allow write: if isAuthenticated();
     }
 
+    // OTPs collection (server-side Firebase Admin only)
+    match /otps/{phone} {
+      allow read, write: if false;
+    }
+
     // Fleet Groups
     match /fleet_groups/{fleetId} {
-      allow read, write: if true;
+      allow read, write: if isAuthenticated();
     }
 
     // Fleet Invites
     match /fleet_invites/{inviteCode} {
-      allow read, write: if true;
+      allow read, write: if isAuthenticated();
     }
 
     // Fleet Members Phone Index
     match /fleet_members_by_phone/{phone} {
-      allow read, write: if true;
+      allow read, write: if isAuthenticated();
     }
 
-    // Default deny for unauthenticated or other collections
+    // Default authenticated access
     match /{document=**} {
       allow read, write: if isAuthenticated();
     }
