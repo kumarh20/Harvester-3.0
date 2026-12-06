@@ -76,11 +76,6 @@ export class App implements OnInit {
           this.recordsService.isKisanDetailPageOpen.set(false);
         }
       });
-
-    // Always land on Dashboard
-    if (this.router.url === '/' || this.router.url === '') {
-      this.router.navigate(['/dashboard']);
-    }
   }
 
   ngOnInit(): void {
@@ -103,14 +98,20 @@ export class App implements OnInit {
               this.notificationService.checkAllDailyReminders();
             })
             .catch(() => {});
-          this.router.navigate(['/dashboard']);
+
+          const currentUrl = this.router.url || '';
+          if (currentUrl === '' || currentUrl === '/' || currentUrl.startsWith('/auth')) {
+            this.router.navigate(['/dashboard']);
+          }
         } else {
           this.authService.clearSensitiveSessionData();
           this.fleetService.resetFleetState();
           this.userService.clearProfile();
           this.recordsService.clearAllRecords();
           this.remindersService.clearReminders();
-          this.router.navigate(['/auth']);
+          if (!this.router.url?.startsWith('/auth')) {
+            this.router.navigate(['/auth']);
+          }
         }
       });
     });

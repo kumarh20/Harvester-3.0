@@ -14,7 +14,12 @@ import {
   persistentLocalCache,
   persistentMultipleTabManager
 } from 'firebase/firestore';
-import { browserLocalPersistence, getAuth, initializeAuth } from 'firebase/auth';
+import {
+  browserLocalPersistence,
+  getAuth,
+  indexedDBLocalPersistence,
+  initializeAuth
+} from 'firebase/auth';
 import { Capacitor } from '@capacitor/core';
 import { DateAdapter, MAT_DATE_FORMATS, MAT_DATE_LOCALE } from '@angular/material/core';
 import { CustomDateAdapter, CUSTOM_DATE_FORMATS } from './core/adapters/custom-date-adapter';
@@ -83,7 +88,9 @@ export const appConfig: ApplicationConfig = {
             persistence: [browserLocalPersistence]
           });
         }
-        return getAuth(app);
+        return initializeAuth(app, {
+          persistence: [indexedDBLocalPersistence, browserLocalPersistence]
+        });
       } catch {
         return getAuth(app);
       }

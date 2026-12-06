@@ -1,7 +1,13 @@
 import { Injectable } from '@angular/core';
 import { HttpClient } from '@angular/common/http';
 import { Auth } from '@angular/fire/auth';
-import { signInWithCustomToken, type UserCredential } from 'firebase/auth';
+import {
+  browserLocalPersistence,
+  indexedDBLocalPersistence,
+  setPersistence,
+  signInWithCustomToken,
+  type UserCredential
+} from 'firebase/auth';
 import { firstValueFrom } from 'rxjs';
 
 /**
@@ -76,7 +82,7 @@ export class OtpService {
   /**
    * Verifies the 6-digit OTP via the Vercel backend serverless function (/api/verify-otp).
    * On successful verification, receives a Firebase custom token and signs the user in
-   * using signInWithCustomToken from Firebase Auth.
+   * using signInWithCustomToken from Firebase Auth (which persists JWT + Refresh Token).
    * Returns true on success, or throws/returns false on failure.
    */
   async verifyOtpAndLogin(phoneNumber: string, otp: string, fullName?: string): Promise<boolean> {
@@ -102,6 +108,13 @@ export class OtpService {
 
       if (!response || !response.success || !response.token) {
         throw new Error(response?.message || 'OTP verification failed.');
+      }
+
+      // Ensure persistence before signing in so JWT & Refresh Token survive reloads
+      try {
+        await setPersistence(this.auth, indexedDBLocalPersistence);
+      } catch {
+        await setPersistence(this.auth, browserLocalPersistence).catch(() => {});
       }
 
       // Sign in user into Firebase Auth using the custom token
